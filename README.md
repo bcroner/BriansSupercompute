@@ -1,1 +1,414 @@
 # BriansSupercompute
+
+A 65,536-worker RISC-V die built to run the [getfactors](https://github.com/bcroner/getfactors) 3SAT solver, paired on one board with a [BriansArch](https://github.com/bcroner/BriansArch) accelerator die ([BriansChip](https://github.com/bcroner/BriansChip)).
+
+Status: **specification draft**. No RTL yet. Every size, area and power figure
+here is an estimate from structure, not from synthesis, and should be treated
+as good to about +-50% (logic) or +-20% (SRAM).
+
+## 1. Scope
+
+**Purpose.** BriansSupercompute exists to run the getfactors 3SAT solver
+(github.com/bcroner/getfactors) across 65,536 integer workers, one search-space
+partition of Z per worker. BriansArch is the general-purpose, highly flexible
+accelerator. Everything below is sized for that split: workers need no
+floating point, and the solver's working state should fit in a lane.
+
+One motherboard carries two packages:
+
+| package | die | memory | role |
+|---|---|---|---|
+| **BriansSupercompute** | this document: 256 units x (256 workers + 17 controllers), plus a BriansRISCV host cluster | 4 HBM3 stacks (64 GB), plus a stacked SRAM die (2 GB, 8 MB per unit) | general-purpose integer parallel compute; board boot master |
+| **BriansArch** | today's BriansChip die: 4 BriansRISCV cores + 256 BriansArch NAND groups | 4 HBM3 stacks (64 GB) | NAND-group dataflow compute |
+
+The two packages are separate dies in separate packages, joined over the board
+by one PCIe Gen6 x16 link (vendor IP). Each package boots its own BriansRISCV
+cluster into Linux. Multi-board racks are out of scope.
+
+## 2. Die at a glance
+
+| level | contents | cores | private/shared store |
+|---|---|---|---|
+| worker | one RV64IMAC core, no FPU, no MMU | 1 | 256 x 64 bits = **2 KB** (its share of the lane cache) |
+| lane | 16 workers, line-interleaved shared cache, 1 refill port | 16 | 16 x 256 x 64 bits = **32 KB** |
+| unit | 16 lanes + 16 lane controllers + 1 unit controller (all RV64GC with FPU and MMU) + unit L2 + unit RAM | 256 + 17 = 273 | lanes 512 KB; unit L2 32 KB; unit RAM 8 MB |
+| mega-lane | 16 units in a row + one slice per unit of the mega-lane cache | 4,096 + 272 = 4,368 | 4 MB mega-lane cache |
+| die | 16 mega-lanes + 16 mega-lane controllers + 1 die controller (RV64GC) + BriansRISCV host cluster, 4 HBM3, PCIe | 65,536 workers + 4,352 unit controllers + 17 die controllers + 4 host cores = **69,909** | 128 MB worker cache, 8 MB unit L2s, 64 MB mega-lane caches, 2 GB unit RAM, 64 GB HBM |
+
+Every unit runs its own Linux (a StripperOS "micro" profile) on its 17
+controllers, from its own private RAM, on its own clock. The host cluster runs a
+full Linux distribution (Debian riscv64 or similar) and manages the 256 unit
+instances.
+
+```mermaid
+flowchart TB
+    subgraph DIE["BriansSupercompute die"]
+        HOST["BriansRISCV host cluster<br/>4 x RV64GC, Linux distro"]
+        MESH["16 x 16 unit mesh NoC"]
+        HBM["4 x HBM3 (64 GB)"]
+        PCIE["PCIe Gen6 x16<br/>to BriansArch package"]
+        subgraph UNIT["unit (x256), own clock domain"]
+            UC["unit controller<br/>RV64GC"]
+            LC["16 lane controllers<br/>RV64GC"]
+            L2["unit L2 32 KB"]
+            RAM["unit RAM 8 MB<br/>(stacked SRAM above the tile)"]
+            subgraph LANE["lane (x16)"]
+                W["16 workers RV64IMAC<br/>2 KB each, 32 KB shared"]
+            end
+        end
+    end
+    HOST --- MESH
+    MESH --- HBM
+    HOST --- PCIE
+    UNIT --- MESH
+    UC --- L2
+    LC --- L2
+    L2 --- RAM
+    LANE -- "refill port" --- RAM
+    LC -- "start/stop, mailbox,<br/>traps, cache ops" --- LANE
+```
+
+## 3. Worker core
+
+* **ISA:** RV64IMAC + Zicsr + Zifencei + Zicbom (cache-block clean, invalidate
+  and flush). No F or D: worker code is compiled for `rv64imac` / `lp64`
+  (soft-float). C is included because code density matters with 2 KB per
+  worker.
+* **Privilege:** M and U modes, 4 PMP entries, no MMU. Workers are not Linux
+  harts; they run bare-metal tasks dispatched by their lane controller.
+* **Pipeline:** single-issue, in-order, 5 stages. Integer multiply/divide
+  iterative.
+* **Traps:** an exception in U mode traps to the worker's own M-mode handler (a
+  small runtime in the lane cache); anything it cannot handle raises an
+  interrupt to the lane controller and parks the worker.
+* **Timer:** `mtime` comes from the unit's timer (section 5.5); each worker has
+  its own `mtimecmp`.
+
+## 4. Lane: 16 workers, one shared 32 KB cache
+
+### 4.1 Layout
+
+Each lane has 16 x 256 x 64 bits = 32 KB, physically split into 16 slices of
+256 x 64 bits (2 KB), one slice beside each worker. A **line** is 16 x 64 bits
+= 128 bytes, the minimum addressable block. Each slice holds 16 lines, so the
+lane holds 256 lines.
+
+### 4.2 Automatic offsets (line interleave)
+
+For a physical address `a`:
+
+```
+line   = a >> 7           // 128-byte line
+home   = line & 0xF       // which worker's slice holds it
+set    = (line >> 4) & 0xF // which of the 16 lines in that slice
+tag    = line >> 8
+```
+
+Consecutive lines go to consecutive workers, so a block of 16 consecutive
+lines (2 KB) spreads over all 16 slices. Each line has exactly **one home** in
+the lane: no word is ever stored twice in a lane, so the lane needs no
+coherence protocol inside itself.
+
+* Access to a line whose home is the worker itself: the worker's L1, 1-2
+  cycles.
+* Access to a line homed in another worker's slice: the worker's L2, through a
+  16 x 16 lane crossbar, about 3-4 cycles.
+* Miss: the home slice fetches the line through the lane's single refill port
+  from unit RAM (or HBM, section 5.3). Lines are written back on eviction.
+* Atomics (A extension) execute at the home slice, so they are atomic across
+  the lane.
+
+Direct-mapped within a slice (16 sets, 1 way) is the starting point; 2-way is
+an option if conflict misses show up in simulation.
+
+### 4.3 Scratchpad mode
+
+A lane controller can **pin** any range of lines, which then never evict: the
+lane becomes a 32 KB scratchpad for kernels (such as 3SAT loops) whose working
+set fits.
+
+### 4.4 Coherence between lanes
+
+There is no hardware coherence between lanes, or between a lane and the
+controllers' caches. Sharing goes through unit RAM under software control:
+the writer cleans its lines with `cbo.clean`/`cbo.flush` (Zicbom), signals
+through the mailbox, and the reader invalidates with `cbo.inval`. A lane
+controller can also clean or invalidate a whole lane with one command.
+
+## 5. Unit: 273 cores, one Linux
+
+### 5.1 Controllers
+
+All 17 controllers are the same small core:
+
+* RV64GC (IMAFDC) + Zicsr + Zifencei + Zicbom, M/S/U modes, Sv39 MMU with a
+  hardware page-table walker, 16 PMP entries. This is the profile standard
+  riscv64 Linux needs.
+* In-order, single or dual issue (to be decided), double-precision FMA unit.
+* Private 8 KB L1I and 8 KB L1D each (my proposal; not yet decided).
+* **Lane controller k** (k = 0..15) owns lane k: it loads code and data,
+  starts and stops workers (per-worker reset and run bits, reset vector), takes
+  worker interrupts, pins lines and issues lane-wide cache operations.
+* **Unit controller** (the 17th) runs the unit's Linux housekeeping and talks
+  to the host.
+
+All 17 are harts of one 17-way SMP Linux instance. The lane controllers run
+the per-lane worker driver on isolated CPUs, the way StripperOS's manifest
+already isolates CPUs from the scheduler (`isolcpus`, `nohz_full`).
+
+### 5.2 Unit L2: 16 x 256 x 64 bits = 32 KB
+
+Shared by the 17 controllers. L1Ds are write-through; every store is broadcast
+as an invalidation to the other 16 L1Ds (the method BriansRISCV's cluster
+already uses), and atomics execute at the L2. This gives the coherence SMP
+Linux needs without a directory.
+
+Note that 32 KB is smaller than the 512 KB of lane caches below it, so it is
+the controllers' cache, not a cache in front of the lanes. Lanes refill
+straight from unit RAM.
+
+### 5.3 Unit memory: separate per unit, on package
+
+Each unit's Linux needs memory of its own. Options compared (SRAM at TSMC N2,
+about 38 Mb/mm^2):
+
+| per unit | die-wide total | SRAM area | fits? |
+|---|---|---|---|
+| 2 MB | 512 MB | 108 mm^2 | yes, but too small for an MMU Linux |
+| 4 MB | 1 GB | 216 mm^2 | only at the low end of the logic estimate (section 8) |
+| **8 MB** | **2 GB** | **431 mm^2** | not on the same die; **yes as a stacked SRAM die** |
+| 16 MB | 4 GB | 862 mm^2 | larger than a whole reticle |
+
+**Decided: 8 MB per unit in a stacked SRAM die**, hybrid-bonded to the
+compute die. Each unit's 8 MB takes about 1.7 mm^2, about the same as a unit
+tile, so every unit's memory sits directly above it with short vertical links
+and no sharing.
+
+**Plus a private HBM partition:** HBM's 64 GB is split into 256 hardware-
+enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
+node (page cache, larger user data, worker datasets).
+
+The 4 MB on-die option was considered and not chosen.
+
+For scale: Linux without an MMU has booted to a BusyBox shell on RISC-V in 8
+MB (the Kendryte K210). A trimmed MMU kernel with a small initramfs is
+expected to fit in 8 MB; the StripperOS micro profile must be sized to it
+(section 7.2).
+
+### 5.4 Unit address map (identical in every unit)
+
+Each unit remaps its own resources to the same addresses, so all 256 units
+boot one kernel image and one device tree.
+
+| address | size | what |
+|---|---|---|
+| `0x0000_1000` | 4 KB | unit boot ROM (waits for the host, then jumps to RAM) |
+| `0x0200_0000` | 64 KB | unit ACLINT (MTIMER, MSWI) |
+| `0x0C00_0000` | 4 MB | unit PLIC (lane, mailbox, worker interrupts) |
+| `0x1000_0000` | 4 KB | host mailbox and virtual console |
+| `0x2000_0000 + (k << 20)` | 1 MB each | lane k: control registers, worker run/reset bits, pin map |
+| `0x8000_0000` | 8 MB | unit RAM (stacked SRAM) |
+| `0x1_0000_0000` | 256 MB | this unit's HBM partition |
+
+Other units' RAM and the rest of HBM are not mapped; the only way out is the
+host mailbox and DMA set up by the host.
+
+### 5.5 Individual clocks
+
+Each unit is its own clock domain (GALS):
+
+* A per-unit all-digital PLL, fed by the die reference, sets the unit's core
+  clock independently; the host can change it, gate it, or power the unit
+  down.
+* The unit-to-mesh boundary uses asynchronous FIFOs, so no unit depends on
+  another's clock.
+* The **timebase** (`mtime`) for every unit counts the shared die reference,
+  not the unit's core clock, so all 256 Linux instances and the host agree on
+  time even when their core clocks differ.
+* Voltage is shared per group of units (for example per mesh row); full per-
+  unit voltage control would need 256 regulators and is left out.
+
+## 6. Die level
+
+### 6.1 Mega-lanes
+
+The 256 units are organized as **16 horizontal mega-lanes of 16 units**, the
+same 16 + 1 pattern used for lanes and units, one level up:
+
+* **Mega-lane k** is row k of the unit grid: 16 units, 4,096 workers.
+* **Mega-lane cache** (4 MB per mega-lane, 64 MB per die, in
+  the stacked SRAM die): one 256 KB slice above each unit in the row, line-
+  interleaved by 128-byte line exactly like a lane (`home unit = line & 0xF`),
+  so each line has one home in the mega-lane. It caches HBM for the 16 units
+  of the row and is the place for data those units share (the 3SAT instance,
+  clause tables). Unit RAM stays private; the mega-lane cache sits between
+  unit traffic to HBM and the HBM ports.
+* **Die controllers (16 + 1):** RV64GC cores like the unit controllers.
+  Controller k runs mega-lane k: it hands out getfactors partitions to the
+  16 units in its row, collects results, loads shared data into the
+  mega-lane cache and manages its units' clocks and power. The 17th
+  coordinates the 16 mega-lanes and talks to the BriansRISCV host. The 17
+  run one SMP Linux instance (StripperOS micro profile), separate from the
+  host's distro.
+* No hardware coherence between mega-lane caches; sharing across rows goes
+  through HBM with cache-block clean/invalidate, as between lanes.
+
+### 6.2 Interconnect and memory
+
+* **Mesh:** 16 x 16 routers, one per unit, 256-bit links. Each row is one
+  mega-lane; row links carry mega-lane cache traffic, column links carry
+  traffic to the HBM ports, the die controllers and the host.
+* **HBM:** 4 HBM3 stacks, 64 GB, about 3.3 TB/s at 6.4 Gb/s per pin, which is
+  about 12.8 GB/s per unit if all units stream at once. This die is meant for
+  compute that lives in lane caches and unit RAM; HBM is for loading and
+  results.
+* **Host cluster:** 4 BriansRISCV cores (section 7.1), 2 MB shared L2, sitting
+  on the mesh edge. Global map:
+
+| address | what |
+|---|---|
+| `0x0000_1000` | boot ROM |
+| `0x0200_0000` | ACLINT |
+| `0x0C00_0000` | PLIC |
+| `0x1000_0000` | UART (16550-compatible) |
+| `0x2000_0000` | PCIe controller registers |
+| `0x8000_0000` | HBM, 64 GB |
+| `0x100_0000_0000 + (u << 32)` | unit u's window: its RAM, mailbox, lane registers, reset and clock control |
+
+## 7. Software
+
+### 7.1 BriansRISCV, made Linux-bootable
+
+BriansRISCV today is RV64IM, M mode only. To boot OpenSBI and Linux it needs:
+
+| needed | why | status |
+|---|---|---|
+| A (LR/SC, AMOs) | kernel locking, SMP | missing |
+| F and D | standard riscv64 distro ABI (lp64d) | missing |
+| C | distro binaries are compressed | missing |
+| S and U modes, `medeleg`/`mideleg`, `sret` | kernel and user space | missing |
+| Sv39 MMU (Sv48 optional), TLBs, hardware page-table walker, `sfence.vma` | virtual memory | missing |
+| PMP, at least 8 entries | OpenSBI protects itself with it | missing |
+| Instruction cache with `fence.i` | already present in BriansChip's `l1i_cache.sv` | done in BriansChip |
+| Misaligned access | can stay a trap; OpenSBI emulates it | fine as is |
+| `time` CSR | OpenSBI can emulate it, or add Sstc later | fine as is |
+| PLIC and 16550-compatible UART | Linux drivers exist for these | UART must change |
+| Device tree, OpenSBI `fw_jump`, kernel + initramfs | boot flow | `dts/` exists |
+
+"Downward" for the first Linux boot: use the existing size knobs
+(`BRV_WIDTH=4`, `BRV_ROB=64`) to make Verilator runs fast enough to boot a
+kernel; widen afterwards. V (RVV 1.0) is not needed for Linux and can come
+later.
+
+### 7.2 Per-unit StripperOS ("micro" profile)
+
+The current StripperOS manifest brings in Docker and WireGuard, which will not
+fit in 8 MB. The unit profile:
+
+* PREEMPT_RT kernel, no modules, no swap, initramfs only, BusyBox userland.
+* `isolcpus=1-16 nohz_full=1-16 rcu_nocbs=1-16`: CPU 0 (unit controller) runs
+  housekeeping; CPUs 1-16 (lane controllers) run the lane drivers.
+* A `lane` driver per lane: loads worker programs, starts and stops workers,
+  exposes completion and trap events to user space.
+* virtio-console and virtio-net over the host mailbox; each unit PXE-boots its
+  kernel from the host, which matches StripperOS's existing `pxe_boot.config`.
+
+### 7.3 Primary duties and developer background jobs
+
+Most cores are idle much of the time on purpose, so developers can give them
+optional work between their assigned duties. Two priority levels:
+
+* **Controllers (unit and die):** assigned duties run as real-time tasks on
+  the PREEMPT_RT kernel; developer jobs run under SCHED_IDLE, so a duty always
+  preempts them at once.
+* **Workers:** a developer job runs in U mode. When the lane controller has a
+  duty for that worker it raises the worker's software interrupt; the
+  worker's M-mode runtime saves the job's registers to unit RAM, runs the
+  duty, and resumes the job afterwards.
+* Developers submit jobs to a queue per unit that its lane controllers
+  drain.
+* **Idle is cheap:** every worker, lane, unit and mega-lane has its own clock
+  gate, and units and mega-lanes can be power-gated, so parked cores only
+  leak.
+
+### 7.4 getfactors on the workers
+
+getfactors today runs on a C++ thread pool. On this die each worker runs a
+small freestanding build of the solver core for one partition of Z (no
+threads, no heap beyond a fixed arena, `rv64imac` soft-float, though the
+solver uses no floating point). Die controllers split the search space across
+mega-lanes, unit controllers split it across lanes, and the first worker to
+find a satisfying assignment reports it upward and the rest are stopped.
+
+### 7.5 Host Linux
+
+Full distro on the 4 BriansRISCV cores. A `unit` driver loads each unit's
+kernel into its RAM, releases its reset, sets its clock, and bridges its
+console and network. A PCIe driver talks to the BriansArch package.
+
+## 8. Estimates
+
+Rough transistor counts: worker 0.3-0.8 million (logic, including its
+register file); controller 2-5 million (logic, FPU and MMU, excluding caches);
+SRAM at 6 transistors per bit.
+
+| block | transistors | area at N2 (mm^2) |
+|---|---|---|
+| 65,536 workers (logic) | 20-52 billion | |
+| 4,352 controllers (logic) | 9-22 billion | |
+| lane crossbars, mesh, async FIFOs, host | 2-5 billion | |
+| logic total, at 170-200 million per mm^2 | 31-79 billion | 153-467 |
+| SRAM: worker 128 MB + controller L1s 68 MB + unit L2s 8 MB = 204 MB | 10 billion | 43 |
+| HBM3 PHYs, PCIe, I/O, PLLs (from BriansChip's [ESTIMATES.md](https://github.com/bcroner/BriansChip/blob/main/docs/ESTIMATES.md)) | | 60-120 |
+| **compute die** | **about 41-89 billion** | **about 260-630** |
+| stacked SRAM die, 2 GB | about 103 billion | about 430-500 |
+
+The compute die fits one 858 mm^2 reticle across the whole range. Unit tiles
+are about 0.8-2.0 mm^2 each.
+
+**Power:** at the B200-derived rate in BriansChip's [ESTIMATES.md](https://github.com/bcroner/BriansChip/blob/main/docs/ESTIMATES.md) (about 4.8 W per billion
+transistors at full load in N4P), the compute die would be 200-430 W at full
+activity in N4P terms and less in N2. The stacked SRAM is mostly leakage and
+should power-gate with its unit. A real number needs synthesis and switching
+activity.
+
+## 9. Board
+
+* Two packages, each with its own voltage regulators and 4 HBM3 stacks.
+* PCIe Gen6 x16 between them. BriansChip needs a PCIe endpoint added; today
+  it has none.
+* BriansSupercompute's host is the board boot master; BriansArch boots its own
+  Linux and appears to it as a PCIe device.
+* Expect a 1 kW-class board, which points to liquid cooling.
+
+## 10. Open decisions
+
+1. ~~Stacked SRAM or on-die unit RAM?~~ Decided: 8 MB per unit, stacked.
+1a. ~~Mega-lane cache size; die-controller Linux?~~ Decided: 4 MB per
+    mega-lane; the 17 die controllers run their own Linux.
+2. Controller core: single or dual issue? Are 8 KB + 8 KB L1s right?
+3. Lane cache: direct-mapped or 2-way within a slice?
+4. Does the unit L2 stay at 32 KB?
+5. PCIe Gen6 or a custom board link between the two packages?
+6. Worker floating point: soft-float only, or an offload path to the lane
+   controller's FPU?
+
+## 11. Build plan
+
+1. BriansRISCV: A, C, S/U, Sv39, PMP, then F/D; boot OpenSBI and Linux in
+   Verilator at reduced width.
+2. Worker core RTL and riscv-tests (rv64ui, um, ua, uc).
+3. One lane: 16 workers, the interleaved cache, refill port, pin and cache
+   operations; an end-to-end test.
+4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
+   lanes.
+5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
+   parameter.
+
+## Sources
+
+* N2 SRAM density about 38 Mb/mm^2: Tom's Hardware, "TSMC's N2 process has a
+  major advantage over Intel's 18A: SRAM density"; IEEE Spectrum on TSMC N2.
+* Linux on the 8 MB Kendryte K210: CNX Software, "How to Build & Run Linux on
+  Kendryte K210 RISC-V NOMMU Processor".
+* Reticle size, N2 logic density and B200 power: see BriansChip's [ESTIMATES.md](https://github.com/bcroner/BriansChip/blob/main/docs/ESTIMATES.md).
