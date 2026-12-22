@@ -1,0 +1,25 @@
+name: verify
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verilator and the RISC-V toolchain
+        run: sudo apt-get update && sudo apt-get install -y verilator gcc-riscv64-unknown-elf
+      - name: riscv-tests on the reference model
+        run: make iss-isa
+      - name: Lint
+        run: make worker-lint
+      - name: riscv-tests on the RTL, in lockstep (with and without bus wait states)
+        run: make worker-isa
+      - name: Directed test (PMP, MPRV, cache-block operations, counters, WFI, interrupts)
+        run: make worker-test
+      - name: Random programs, in lockstep, with bus wait states and interrupts
+        run: make worker-random RANDOM_N=20

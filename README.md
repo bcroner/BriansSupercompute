@@ -396,8 +396,9 @@ activity.
 ## 11. Build plan
 
 1. BriansRISCV: A, C, S/U, Sv39, PMP, then F/D; boot OpenSBI and Linux in
-   Verilator at reduced width.
-2. Worker core RTL and riscv-tests (rv64ui, um, ua, uc).
+   Verilator at reduced width. **Done** in BriansRISCV (4-hart SMP Linux).
+2. Worker core RTL and riscv-tests (rv64ui, um, ua, uc). **Done**:
+   [`docs/worker.md`](docs/worker.md); `make test`.
 3. One lane: 16 workers, the interleaved cache, refill port, pin and cache
    operations; an end-to-end test.
 4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
