@@ -41,6 +41,7 @@ build/worker-isa.stamp: build/riscv-tests
 	touch $@
 
 build/iss_run: tb/iss_run.cpp tb/worker_iss.hpp tb/elf.hpp
+	mkdir -p build
 	$(CXX) -O2 -std=c++17 -Wall -o $@ tb/iss_run.cpp
 
 iss-isa: build/iss_run build/worker-isa.stamp
