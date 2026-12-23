@@ -23,3 +23,11 @@ jobs:
         run: make worker-test
       - name: Random programs, in lockstep, with bus wait states and interrupts
         run: make worker-random RANDOM_N=20
+      - name: Lane lint
+        run: make lane-lint
+      - name: Lane, worker riscv-tests through the cache (cached and uncached)
+        run: make lane-isa
+      - name: Lane directed test on 16 workers (interrupts, LR/SC, AMO, CBO, doorbells)
+        run: make lane-test
+      - name: Lane random programs, 16 workers in lockstep, then clean-all and a full memory compare
+        run: make lane-random

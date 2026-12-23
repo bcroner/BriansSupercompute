@@ -400,7 +400,8 @@ activity.
 2. Worker core RTL and riscv-tests (rv64ui, um, ua, uc). **Done**:
    [`docs/worker.md`](docs/worker.md); `make test`.
 3. One lane: 16 workers, the interleaved cache, refill port, pin and cache
-   operations; an end-to-end test.
+   operations; an end-to-end test. **Done**: [`docs/lane.md`](docs/lane.md);
+   `make test`.
 4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
    lanes.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by

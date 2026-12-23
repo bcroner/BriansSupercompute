@@ -24,12 +24,13 @@
 //         carry a byte mask; atomics (amo, with funct5) and cache-block
 //         operations (cbo, 128-byte line) are performed by the memory side.
 //         For SC, rdata returns 0 (success) or 1 in the addressed word lane.
+//         CBO.INVAL from U mode with menvcfg.CBIE = 01 is sent as a flush.
 module worker_core #(
-    parameter logic [63:0] HARTID   = 64'd0,
-    parameter logic [63:0] RESET_PC = 64'h8000_0000
+    parameter logic [63:0] HARTID   = 64'd0
 )(
     input  logic        clk,
     input  logic        rst_n,
+    input  logic [63:0] reset_pc_i,      // where the worker starts after reset
     // instruction bus
     output logic        ibus_req_o,
     output logic [63:0] ibus_addr_o,
@@ -64,7 +65,11 @@ module worker_core #(
     output logic [63:0] rvfi_cause_o,
     output logic [63:0] rvfi_tval_o,
     output logic [4:0]  rvfi_rd_o,
-    output logic [63:0] rvfi_rd_wdata_o
+    output logic [63:0] rvfi_rd_wdata_o,
+    output logic [63:0] rvfi_mem_addr_o,   // byte address of a store, AMO or successful SC
+    output logic [7:0]  rvfi_mem_wmask_o,  // bytes written (0: none; SC that failed: 0)
+    output logic [63:0] rvfi_mem_wdata_o,  // store data, at the addressed bytes (AMO: the operand)
+    output logic        rvfi_mem_amo_o     // an AMO (its new value is computed by the memory side)
 );
 
     // =====================================================================
@@ -331,7 +336,9 @@ module worker_core #(
     logic [63:0] em_tval;
     // M -> W
     logic        mw_valid, mw_trap, mw_irq, mw_wb;
-    logic [63:0] mw_pc, mw_cause, mw_tval, mw_data;
+    logic [63:0] mw_pc, mw_cause, mw_tval, mw_data, mw_maddr, mw_mwdata;
+    logic [7:0]  mw_mwmask;
+    logic        mw_amo;
     logic [31:0] mw_insn;
     logic [4:0]  mw_rd;
 
@@ -365,30 +372,33 @@ module worker_core #(
     worker_pmp u_pmp_f1 (.cfg_i(pmp_cfg_flat), .addr_i(pmp_addr_flat), .pa_i(pc_f + 64'd2), .len_i(8'd2),
                          .m_i(priv_m), .acc_i(2'd0), .ok_o(pmp_hi_ok));
 
+    // the fetch request depends only on state, never on ibus_ready_i (no combinational loop)
+    logic [31:0] wb_lo, wb_hi;
+    logic        buf_is32;
     always_comb begin
         wa_lo = pc_f[63:2];
         wa_hi = pc_f[63:2] + 62'd1;
-        lo_buf = 1'b0; hi_buf = 1'b0; w_lo = '0; w_hi = '0;
+        lo_buf = 1'b0; hi_buf = 1'b0; wb_lo = '0; wb_hi = '0;
         for (int i = 0; i < 2; i++) begin
-            if (b_v[i] && b_a[i] == wa_lo) begin lo_buf = 1'b1; w_lo = b_d[i]; end
-            if (b_v[i] && b_a[i] == wa_hi) begin hi_buf = 1'b1; w_hi = b_d[i]; end
+            if (b_v[i] && b_a[i] == wa_lo) begin lo_buf = 1'b1; wb_lo = b_d[i]; end
+            if (b_v[i] && b_a[i] == wa_hi) begin hi_buf = 1'b1; wb_hi = b_d[i]; end
         end
         // requests: the low word first, then (for a straddling instruction) the high word
-        req_lo = !halt_f && pmp_lo_ok && !lo_buf;
-        p_lo = pc_f[1] ? w_lo[31:16] : w_lo[15:0];
-        is32 = p_lo[1:0] == 2'b11;
         need_hi = pc_f[1];
-        req_hi = !halt_f && pmp_lo_ok && lo_buf && is32 && need_hi && pmp_hi_ok && !hi_buf;
+        buf_is32 = (pc_f[1] ? wb_lo[17:16] : wb_lo[1:0]) == 2'b11;
+        req_lo = !halt_f && pmp_lo_ok && !lo_buf;
+        req_hi = !halt_f && pmp_lo_ok && lo_buf && buf_is32 && need_hi && pmp_hi_ok && !hi_buf;
         ibus_req_o  = req_lo || req_hi;
         ibus_addr_o = {req_lo ? wa_lo : wa_hi, 2'b00};
+    end
+
+    always_comb begin
         lo_bus = req_lo && ibus_ready_i && !ibus_err_i;
         hi_bus = req_hi && ibus_ready_i && !ibus_err_i;
-        if (lo_bus) begin
-            w_lo = ibus_rdata_i;
-            p_lo = pc_f[1] ? w_lo[31:16] : w_lo[15:0];
-            is32 = p_lo[1:0] == 2'b11;
-        end
-        if (hi_bus) w_hi = ibus_rdata_i;
+        w_lo = lo_bus ? ibus_rdata_i : wb_lo;
+        w_hi = hi_bus ? ibus_rdata_i : wb_hi;
+        p_lo = pc_f[1] ? w_lo[31:16] : w_lo[15:0];
+        is32 = p_lo[1:0] == 2'b11;
         p_hi = need_hi ? w_hi[15:0] : w_lo[31:16];
         // the instruction (or fault) offered to D this cycle
         f_valid = 1'b0; f_fault = 1'b0; f_tval = pc_f;
@@ -406,7 +416,7 @@ module worker_core #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            pc_f <= RESET_PC; halt_f <= 1'b0;
+            pc_f <= reset_pc_i; halt_f <= 1'b0;
             for (int i = 0; i < 2; i++) begin b_v[i] <= 1'b0; b_a[i] <= '0; b_d[i] <= '0; end
         end else begin
             // fill the word buffer
@@ -725,7 +735,8 @@ module worker_core #(
         dbus_amo_o    = em.kind == K_AMO;
         dbus_amo_f5_o = em.f5;
         dbus_cbo_o    = em.kind == K_CBO;
-        dbus_cbo_op_o = em_raw[21:20];
+        // CBO.INVAL in U mode with menvcfg.CBIE = 01 is performed as a flush
+        dbus_cbo_op_o = (em_raw[21:20] == 2'd0 && !priv_m && menvcfg[5:4] == 2'b01) ? 2'd2 : em_raw[21:20];
         // load data: the addressed bytes, sign- or zero-extended
         begin
             logic [63:0] sh;
@@ -782,7 +793,8 @@ module worker_core #(
         end else begin
             mcycle <= mcycle + 64'd1;
             if (trap_now) begin
-                mepc     <= em_pc;
+                // an interrupt that ends a WFI is taken after it: mepc is the next instruction
+                mepc     <= (trap_cause[63] && em.kind == K_WFI) ? em_pc + 64'd4 : em_pc;
                 mcause   <= trap_cause;
                 mtval    <= trap_cause[63] ? 64'd0 : trap_tval;
                 st_mpie  <= st_mie;
@@ -846,7 +858,15 @@ module worker_core #(
         if (!rst_n) begin
             mw_valid <= 1'b0; mw_trap <= 1'b0; mw_irq <= 1'b0; mw_wb <= 1'b0; mw_pc <= '0; mw_cause <= '0;
             mw_tval <= '0; mw_data <= '0; mw_insn <= '0; mw_rd <= '0;
+            mw_maddr <= '0; mw_mwmask <= '0; mw_mwdata <= '0; mw_amo <= 1'b0;
         end else begin
+            mw_maddr  <= em_addr;
+            mw_mwdata <= dbus_wdata_o;
+            mw_amo    <= em.kind == K_AMO && em.f5 != 5'd2 && em.f5 != 5'd3;
+            // bytes written: stores, AMOs, and SCs that succeeded (the memory side returned 0)
+            mw_mwmask <= (commit && !trap_now && (em.kind == K_STORE ||
+                          (em.kind == K_AMO && em.f5 != 5'd2 && (em.f5 != 5'd3 || ld_data == 64'd0))))
+                         ? dbus_wmask_o : 8'd0;
             mw_valid <= commit;
             mw_pc    <= em_pc;
             mw_insn  <= em_raw;
@@ -876,5 +896,9 @@ module worker_core #(
     assign rvfi_tval_o     = mw_tval;
     assign rvfi_rd_o       = mw_wb ? mw_rd : 5'd0;
     assign rvfi_rd_wdata_o = mw_wb ? mw_data : 64'd0;
+    assign rvfi_mem_addr_o  = mw_maddr;
+    assign rvfi_mem_wmask_o = mw_mwmask;
+    assign rvfi_mem_wdata_o = mw_mwdata;
+    assign rvfi_mem_amo_o   = mw_amo;
 
 endmodule

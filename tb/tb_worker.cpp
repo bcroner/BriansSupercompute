@@ -70,6 +70,7 @@ static Result run(const std::string& path, unsigned wait_pct, unsigned irq_pct, 
         if (a == 0x0C000000ull) meip_reg = nv & 1;
     };
 
+    top->reset_pc_i = 0x80000000ull;
     top->rst_n = 0; top->clk = 0; top->eval();
     top->clk = 1; top->eval(); top->clk = 0; top->eval();
     top->rst_n = 1;
@@ -228,9 +229,11 @@ static Result run(const std::string& path, unsigned wait_pct, unsigned irq_pct, 
                     if (r.nondet) iss.x[r.rd] = top->rvfi_rd_wdata_o;        // mcycle, time, mip: take the RTL's
                     else { mismatch("register value"); return res; }
                 }
+                if (r.store != (top->rvfi_mem_wmask_o != 0)) { mismatch("trace store flag"); return res; }
                 if (r.store) {
                     if (stores.empty()) { mismatch("model stored, RTL did not"); return res; }
                     Store s = stores.front(); stores.pop_front();
+                    if (top->rvfi_mem_addr_o != r.maddr) { mismatch("trace store address"); return res; }
                     if (s.addr != r.maddr || s.data != r.mdata || s.size != r.msize) {
                         std::snprintf(buf, sizeof buf, "store at pc %016llx: RTL [%llx]=%llx/%u, model [%llx]=%llx/%u",
                                       (unsigned long long)r.pc, (unsigned long long)s.addr, (unsigned long long)s.data, s.size,

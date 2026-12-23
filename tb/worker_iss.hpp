@@ -59,6 +59,8 @@ struct Iss {
     uint64_t mtime = 0;           // time CSR input
     bool resv_valid = false;
     uint64_t resv_addr = 0;
+    int sc_force = -1;            // >= 0: the next SC's outcome is given (0 success), e.g. by
+                                  // another hart having broken the reservation
     Mem* mem;
     explicit Iss(Mem* m) : mem(m) {}
 
@@ -284,7 +286,13 @@ struct Iss {
         for (int c : {11, 3, 7}) if (p & (1ull << c)) return c;
         return -1;
     }
-    Retire take_irq(int cause) { Retire r; r.pc = pc; trap(r, uint64_t(cause), 0, true); return r; }
+    Retire take_irq(int cause) {
+        Retire r; r.pc = pc;
+        bool at_wfi = mem->in_ram(pc, 4) && uint32_t(mem->read(pc, 4)) == 0x10500073u;
+        trap(r, uint64_t(cause), 0, true);
+        if (at_wfi) mepc += 4;             // the interrupt ends the WFI: taken after it
+        return r;
+    }
 
     // ---------------- one instruction ----------------
     Retire step() {
@@ -463,7 +471,8 @@ struct Iss {
                 uint64_t olds = n == 4 ? uint64_t(sx(old, 32)) : old;
                 if (lr) { res = olds; resv_valid = true; resv_addr = ea; }
                 else if (sc) {
-                    if (resv_valid && resv_addr == ea) {
+                    bool ok = sc_force >= 0 ? sc_force == 0 : (resv_valid && resv_addr == ea);
+                    if (ok) {
                         mem->write(ea, b, n);
                         r.store = true; r.maddr = ea; r.mdata = n == 4 ? (b & 0xFFFFFFFFull) : b; r.msize = n;
                         res = 0;

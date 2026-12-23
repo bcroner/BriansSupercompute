@@ -51,7 +51,7 @@ worker-lint:
 	verilator --lint-only -Wall --top-module worker_core $(WORKER_RTL)
 
 clean:
-	rm -rf build/iss_run build/worker-isa build/worker-isa.stamp build/worker_test.elf build/wrand obj_worker obj_worker.log
+	rm -rf build/iss_run build/worker-isa build/worker-isa.stamp build/worker_test.elf build/wrand obj_worker obj_worker.log build/lane_test.elf build/lrand obj_lane obj_lane.log
 
 WSIM := obj_worker/Vworker_core
 $(WSIM): $(WORKER_RTL) tb/tb_worker.cpp tb/worker_iss.hpp tb/elf.hpp
@@ -78,4 +78,40 @@ worker-random: $(WSIM)
 	$(WSIM) +wait=30 +irq=2 +seed=5 $$(for s in $$(seq 1 $(RANDOM_N)); do echo +elf=build/wrand/r$$s.elf; done)
 	$(WSIM) +wait=0 +irq=0 $$(for s in $$(seq 1 $(RANDOM_N)); do echo +elf=build/wrand/r$$s.elf; done)
 
-test: iss-isa worker-lint worker-isa worker-test worker-random
+test: iss-isa worker-lint worker-isa worker-test worker-random lane-lint lane-isa lane-test lane-random
+
+LANE_RTL := $(WORKER_RTL) rtl/lane/lane.sv
+LSIM := obj_lane/Vlane
+$(LSIM): $(LANE_RTL) tb/tb_lane.cpp tb/worker_iss.hpp tb/elf.hpp
+	verilator -O1 --cc --exe --build -j $(JOBS) -Wno-fatal --top-module lane --Mdir obj_lane \
+	  -CFLAGS "-O1 -std=c++17 -I$(CURDIR)/tb" $(LANE_RTL) $(CURDIR)/tb/tb_lane.cpp > obj_lane.log 2>&1 || (tail -30 obj_lane.log; false)
+
+LANE_RANDOM_N ?= 6
+
+lane-lint:
+	verilator --lint-only -Wall --top-module lane $(LANE_RTL)
+
+# every worker riscv-test through worker 0 of a lane: cached, and with every set pinned (uncached)
+lane-isa: $(LSIM) build/worker-isa.stamp
+	@for e in build/worker-isa/*; do $(LSIM) +elf=$$e +workers=1 +memlat=8 +seed=3 || exit 1; done | tail -1
+	@for e in build/worker-isa/*; do $(LSIM) +elf=$$e +workers=1 +memlat=2 +pin=ffffffffffffffff || exit 1; done | tail -1
+	@echo "lane-isa: all $$(ls build/worker-isa | wc -l) tests pass, cached and uncached"
+
+build/lane_test.elf: sw/lane/lane_test.S sw/worker/link.ld
+	@mkdir -p build
+	$(RVGCC) $(WFLAGS) -T sw/worker/link.ld $< -o $@
+
+lane-test: $(LSIM) build/lane_test.elf
+	$(LSIM) +elf=build/lane_test.elf +workers=16 +memlat=0 +check_db
+	$(LSIM) +elf=build/lane_test.elf +workers=16 +memlat=20 +seed=4 +check_db
+	$(LSIM) +elf=build/lane_test.elf +workers=16 +memlat=5 +pin=0004000400040004 +check_db
+
+# all 16 workers run one random program over overlapping data, in lockstep with 16 models;
+# at the end the lane cleans every line and unit memory must equal the models' memory
+lane-random: $(LSIM)
+	rm -rf build/lrand && mkdir -p build/lrand
+	for s in $$(seq 1 $(LANE_RANDOM_N)); do python3 tb/gen_worker_random.py $$s 2000 --lane > build/lrand/l$$s.S && \
+	  $(RVGCC) $(WFLAGS) -T sw/worker/link.ld build/lrand/l$$s.S -o build/lrand/l$$s.elf || exit 1; done
+	for s in $$(seq 1 $(LANE_RANDOM_N)); do \
+	  $(LSIM) +elf=build/lrand/l$$s.elf +workers=16 +memlat=8 +seed=$$s && \
+	  $(LSIM) +elf=build/lrand/l$$s.elf +workers=16 +memlat=3 +irq=2 +seed=$$s +pin=0004000400040004 || exit 1; done

@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Random program generator for the worker core (run in lockstep with the model).
 
-    gen_worker_random.py SEED N > prog.S
+    gen_worker_random.py SEED N [--lane] > prog.S
+
+With --lane, every worker of a lane runs the program: registers start from
+values mixed with mhartid, each worker's data window overlaps its neighbours'
+(so workers contend for the same lines, atomics and reservations), and each
+worker ends by writing 1 to tohost + 8 * mhartid.
 
 N random instructions: integer and M-extension arithmetic on random and corner
 values, loads and stores (some misaligned, which trap and are skipped),
@@ -18,12 +23,13 @@ import random
 import sys
 
 seed, n = int(sys.argv[1]), int(sys.argv[2])
+lane = "--lane" in sys.argv[3:]
 R = random.Random(seed)
 
 CORNER = [0, 1, -1, 2, -2, 0x7FFFFFFF, -0x80000000, 0x80000000, 0xFFFFFFFF, 0x7FFFFFFFFFFFFFFF,
           -0x8000000000000000, 0x5555555555555555, -0x5555555555555556]
 # registers the program writes: everything except zero, s0 (data base) and the handler's t0-t2
-REGS = [r for r in ["ra", "sp", "gp", "tp", "s1", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+REGS = [r for r in ["ra", "sp"] + ([] if lane else ["gp"]) + ["tp", "s1", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
                     "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"]]
 C_REGS = ["s1", "a0", "a1", "a2", "a3", "a4", "a5"]   # x8-x15 without s0: compressible
 
@@ -42,7 +48,10 @@ _start:
     la    t0, trap
     csrw  mtvec, t0
     la    t0, save
-    csrw  mscratch, t0
+""" + ("""    csrr  t1, mhartid
+    slli  t1, t1, 5
+    add   t0, t0, t1                    # a trap save area per worker
+""" if lane else "") + """    csrw  mscratch, t0
     li    t0, -1
     csrw  pmpaddr0, t0
     li    t0, 0x1F                      # entry 0: NAPOT over everything, RWX (U may run anywhere)
@@ -52,9 +61,21 @@ _start:
     csrwi mcounteren, 7
     la    s0, data
 """)
+if lane:
+    emit("""    csrr  t1, mhartid
+    andi  t2, t1, 3
+    slli  t2, t2, 9
+    add   s0, s0, t2                    # data windows 512 bytes apart: they overlap
+    slli  t2, t1, 3
+    la    gp, tohost
+    add   gp, gp, t2                    # this worker's result slot
+    li    t2, 0x9E3779B97F4A7C15
+    mul   t1, t1, t2                    # mixed into every register below""")
 for r in REGS:
     v = R.choice(CORNER) if R.random() < 0.4 else R.getrandbits(64) - (1 << 63)
     emit(f"    li    {r}, {v}")
+    if lane and R.random() < 0.7:
+        emit(f"    xor   {r}, {r}, t1")
 emit(f"    li    t0, {R.choice([0, 0x8, 0x80, 0x800, 0x888])}")
 emit("    csrw  mie, t0")
 emit("    csrsi mstatus, 8" if R.random() < 0.5 else "    csrci mstatus, 8")
@@ -153,16 +174,14 @@ for i in range(n):
             emit("    fence.i")
         else:
             emit(f"    addi  t1, s0, {R.randint(0, 15) * 128}")
-            emit(f"    {R.choice(['cbo.clean', 'cbo.flush', 'cbo.inval'])} (t1)")
+            emit(f"    {R.choice(['cbo.clean', 'cbo.flush'] + ([] if lane else ['cbo.inval']))} (t1)")   # inval drops shared data: tested directed
     else:
         emit("    ecall")                       # switches between M and U mode
 for p in pending:
     emit(f"L{p[1]}:")
 
 emit("""    li    t1, 1
-    la    t2, tohost
-    sd    t1, 0(t2)
-1:  j     1b
+""" + ("    sd    t1, 0(gp)\n" if lane else "    la    t2, tohost\n    sd    t1, 0(t2)\n") + """1:  j     1b
 
     # trap handler: interrupts return; ECALL switches mode; other exceptions skip the instruction
     .balign 4
@@ -204,11 +223,13 @@ trap:
     .balign 8
     .globl tohost
 tohost: .dword 0
+    .rept 16
     .dword 0
+    .endr
 
     .data
     .balign 4096
-save: .dword 0, 0, 0
+save: .fill 64, 8, 0
     .balign 128
 data:""")
 for _ in range(2048 // 8 * 2 + 32):
