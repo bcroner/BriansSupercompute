@@ -403,7 +403,9 @@ activity.
    operations; an end-to-end test. **Done**: [`docs/lane.md`](docs/lane.md);
    `make test`.
 4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
-   lanes.
+   lanes. **In progress**: [`docs/unit.md`](docs/unit.md). The unit RTL is lint
+   clean at 16 lanes; bare-metal tests pass at 2 and 4 lanes; Linux fits in
+   the 8 MB unit RAM.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter.
 

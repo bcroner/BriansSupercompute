@@ -31,3 +31,7 @@ jobs:
         run: make lane-test
       - name: Lane random programs, 16 workers in lockstep, then clean-all and a full memory compare
         run: make lane-random
+      - name: Unit lint at full size (16 lanes, 17 controllers)
+        run: make unit-lint
+      - name: Unit, 2 lanes, bare metal (controllers in lockstep, lanes driven in parallel)
+        run: make unit-test UNIT_LANES=2

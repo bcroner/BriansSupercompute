@@ -115,3 +115,59 @@ lane-random: $(LSIM)
 	for s in $$(seq 1 $(LANE_RANDOM_N)); do \
 	  $(LSIM) +elf=build/lrand/l$$s.elf +workers=16 +memlat=8 +seed=$$s && \
 	  $(LSIM) +elf=build/lrand/l$$s.elf +workers=16 +memlat=3 +irq=2 +seed=$$s +pin=0004000400040004 || exit 1; done
+
+# ---------------------------------------------------------------- unit (step 4)
+UNIT_LANES ?= 2
+CTRL_VFLAGS ?= +define+BRV_WIDTH=2 +define+BRV_ROB=32
+CTRL_RTL := rtl/controller/pkg/riscv_mclass_pkg.sv \
+       rtl/controller/frontend/tage_predictor.sv rtl/controller/frontend/fetch_10wide.sv rtl/controller/frontend/decode_10wide.sv \
+       rtl/controller/backend/rename_10wide.sv rtl/controller/backend/issue_queue.sv rtl/controller/backend/phys_regfile.sv \
+       rtl/controller/backend/exec_21pipe_engine.sv rtl/controller/backend/fpu.sv rtl/controller/backend/rob_640.sv \
+       rtl/controller/core/riscv_mclass_top.sv rtl/controller/mem/l1d_cache.sv rtl/controller/mem/tlb_sv39.sv \
+       rtl/controller/mem/pmp_check.sv rtl/controller/riscv_soc_tile.sv rtl/controller/uart16550.sv rtl/controller/plic.sv
+UNIT_RTL := $(CTRL_RTL) $(LANE_RTL) rtl/unit/unit.sv
+
+# Berkeley SoftFloat 3 with RISC-V NaN rules, for the controllers' reference model (F/D)
+SOFTFLOAT_COMMIT := c7108fe
+SOFTFLOAT := build/softfloat/build/Linux-x86_64-GCC/softfloat.a
+SF_INC    := $(CURDIR)/build/softfloat/source/include
+$(SOFTFLOAT):
+	rm -rf build/softfloat && mkdir -p build
+	git clone -q https://github.com/ucb-bar/berkeley-softfloat-3 build/softfloat
+	cd build/softfloat && git checkout -q $(SOFTFLOAT_COMMIT)
+	$(MAKE) -s -C build/softfloat/build/Linux-x86_64-GCC SPECIALIZE_TYPE=RISCV
+
+USIM := obj_unit$(UNIT_LANES)/Vunit
+$(USIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_unit$(UNIT_LANES) \
+	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES)" \
+	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit.log; false)
+
+unit-sim: $(USIM)
+
+build/unit_test$(UNIT_LANES).elf: sw/unit/unit_test.S sw/unit/link.ld
+	@mkdir -p build
+	$(RVGCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -static -nostdlib -nostartfiles \
+	  -DNL=$(UNIT_LANES) -Wl,--no-warn-rwx-segments -T sw/unit/link.ld $< -o $@
+
+# NL lane controllers drive their lanes at once, twice each; the controllers in lockstep with their model
+unit-test: $(USIM) build/unit_test$(UNIT_LANES).elf
+	$(USIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000
+
+# the unit at full size (16 lanes, 17 controllers): no warnings in the unit or lane RTL
+unit-lint:
+	@verilator --lint-only -Wall -Wno-fatal +define+UNIT_LANES=16 $(CTRL_VFLAGS) --top-module unit $(UNIT_RTL) 2>&1 | \
+	  grep -E "^%(Warning|Error)" | grep -E "rtl/(unit|lane|worker)/|%Error" ; test $$? -eq 1
+	@echo "unit-lint: unit, lane and worker RTL clean at 16 lanes"
+
+# OpenSBI + SMP Linux + BusyBox + lanerun for the unit, in 8 MB (sw/unit/linux/build.sh)
+build/unit-linux/fw_payload.bin: sw/unit/linux/*
+	sh sw/unit/linux/build.sh $(UNIT_LANES)
+
+# Boot it on the unit simulator (hours of simulation) and run jobs on every lane from the shell,
+# two lanerun processes at once (SMP), then all lanes from one process
+unit-linux: $(USIM) build/unit-linux/fw_payload.bin
+	$(USIM) +bin=build/unit-linux/fw_payload.bin@0x80000000 +maxcycles=4000000000 +verbose '+input_after=# ' \
+	  '+input=cat /proc/cpuinfo | grep -c hart; free; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
+	  '+exit_on=UNIT-LINUX-42'
