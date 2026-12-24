@@ -1,0 +1,19 @@
+# SMP Linux on the simulated unit (3 controllers, 2 lanes): about an hour.
+# Run by hand from the Actions tab.
+name: unit-linux
+on: workflow_dispatch
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator gcc-riscv64-unknown-elf gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
+            device-tree-compiler flex bison bc libssl-dev libelf-dev
+      - name: Build OpenSBI, Linux, BusyBox, lanerun
+        run: sh sw/unit/linux/build.sh 2
+      - name: Boot and run jobs on both lanes
+        run: make unit-linux UNIT_LANES=2

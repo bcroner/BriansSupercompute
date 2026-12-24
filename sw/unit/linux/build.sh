@@ -8,9 +8,11 @@
 #       '+input_after=# ' '+input=lanerun NL 0 & lanerun NL 1 & wait\n'
 #
 # What makes it fit in 8 MB: a BusyBox of ~50 applets (1 MB static glibc), the
-# initramfs gzip-compressed, no EFI, no vector extension, no kernel debugging.
+# initramfs gzip-compressed, no EFI, no vector extension, no kernel debugging,
+# no ptys (the 256 legacy ptys alone exhaust memory at boot), no input layer,
+# small kernel hash tables (BASE_SMALL), one 8250 port.
 # OpenSBI keeps its copy of the device tree at 0x807F0000 (its default lies
-# beyond 8 MB). The DT reserves 0x807B0000-0x807EFFFF for lane jobs.
+# beyond 8 MB). The DT reserves 0x807E0000-0x807EFFFF (64 KB) for lane jobs.
 #
 # Needs riscv64-unknown-elf-gcc, riscv64-linux-gnu-gcc with static glibc, dtc,
 # git, flex, bison, bc. Fetches Linux 6.12, OpenSBI 1.6 and BusyBox 1.36.1
@@ -37,7 +39,7 @@ make -s -C "$W/busybox" ARCH=riscv CROSS_COMPILE=$X busybox.links
 
 # lane job (worker code, linked at the reserved region) and lanerun
 riscv64-unknown-elf-gcc -march=rv64imac_zicsr -mabi=lp64 -mcmodel=medany -static -nostdlib -nostartfiles \
-    -Wl,-Ttext=0x807B0000 "$HERE/job.S" -o "$W/job.elf"
+    -Wl,-Ttext=0x807E0000 "$HERE/job.S" -o "$W/job.elf"
 riscv64-unknown-elf-objcopy -O binary "$W/job.elf" "$W/job.bin"
 (cd "$W" && ${X}gcc -O2 -static -nostdlib -ffreestanding -fno-builtin -march=rv64gc -mabi=lp64d \
     "$HERE/lanerun.c" -o lanerun && ${X}strip lanerun)
@@ -63,7 +65,9 @@ cp "$HERE/brians_defconfig" "$W/kbuild/.config"
 C="$W/linux/scripts/config --file $W/kbuild/.config"
 $C --set-str INITRAMFS_SOURCE "$W/initramfs.list" -d INITRAMFS_COMPRESSION_NONE \
    -e INITRAMFS_COMPRESSION_GZIP -e RD_GZIP -d EFI -d RISCV_ISA_V -d DEBUG_KERNEL -d DEBUG_BUGVERBOSE \
-   --set-val NR_CPUS 32 -e DEVMEM -d STRICT_DEVMEM
+   --set-val NR_CPUS 17 -e DEVMEM -d STRICT_DEVMEM \
+   -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
+   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1
 make -s -C "$W/linux" O="$W/kbuild" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 

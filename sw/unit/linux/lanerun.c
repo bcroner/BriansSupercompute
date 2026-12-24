@@ -13,8 +13,8 @@
 // unit's 8 MB.
 typedef unsigned long u64;
 typedef unsigned int u32;
-#define JOB_PA   0x807B0000UL
-#define JOB_SIZE 0x40000UL
+#define JOB_PA   0x807E0000UL
+#define JOB_SIZE 0x10000UL
 #define LANES_PA 0x20000000UL
 
 void start_c(long* sp);

@@ -4,7 +4,7 @@
     gen_dts.py NL > unit.dts
 
 The top of RAM holds, below OpenSBI's copy of this tree (0x807F0000), a
-256 KB region for lane jobs (0x807B0000), reserved with no-map so Linux never
+64 KB region for lane jobs (0x807E0000), reserved with no-map so Linux never
 uses it; user space reaches it and the lane registers through /dev/mem.
 """
 import sys
@@ -46,7 +46,7 @@ print(f"""/dts-v1/;
     model = "BriansSupercompute unit, {nl} lanes";
 
     chosen {{
-        bootargs = "console=ttyS0 earlycon=sbi";
+        bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512";
         stdout-path = "/soc/serial@10000000";
     }};
 
@@ -66,8 +66,8 @@ print(f"""/dts-v1/;
         #address-cells = <2>;
         #size-cells = <2>;
         ranges;
-        lane_jobs: lane-jobs@807b0000 {{
-            reg = <0x0 0x807b0000 0x0 0x40000>;
+        lane_jobs: lane-jobs@807e0000 {{
+            reg = <0x0 0x807e0000 0x0 0x10000>;
             no-map;
         }};
     }};
