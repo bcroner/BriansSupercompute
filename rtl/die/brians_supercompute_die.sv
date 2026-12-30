@@ -32,11 +32,11 @@ module brians_supercompute_die
 );
     logic [NUM_UNITS-1:0] unit_req_ready;
     logic [3:0]           hbm_req_valid;
-    logic [63:0]          hbm_req_addr;
+    logic [63:0]          hbm_req_addr [4];
     logic [3:0]           hbm_req_we;
-    logic [63:0]          hbm_req_wdata;
+    logic [63:0]          hbm_req_wdata [4];
     logic [3:0]           hbm_rsp_valid;
-    logic [63:0]          hbm_rsp_rdata;
+    logic [63:0]          hbm_rsp_rdata [4];
 
     wire _unused_die = &{1'b0, unit_req_ready, hbm_req_we, hbm_req_wdata[0][0], hbm_req_wdata[1][0], hbm_req_wdata[2][0], hbm_req_wdata[3][0]};
 
