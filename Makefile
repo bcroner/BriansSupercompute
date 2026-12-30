@@ -184,3 +184,23 @@ unit-linux-full:
 	obj_unit16/Vunit +bin=$(UNIT16_FW)@0x80000000 +maxcycles=20000000000 +verbose '+input_after=# ' \
 	  '+input=grep -c ^processor /proc/cpuinfo; free; lanerun 16 0 & lanerun 16 1 & lanerun 16 2 & lanerun 16 3 & lanerun 16 4 & lanerun 16 5 & lanerun 16 6 & lanerun 16 7 & lanerun 16 8 & lanerun 16 9 & lanerun 16 10 & lanerun 16 11 & lanerun 16 12 & lanerun 16 13 & lanerun 16 14 & lanerun 16 15 & wait; lanerun 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42' 2>&1 | tee build/unit16-linux.log
+
+# ---------------------------------------------------------------- die mesh (step 5)
+NUM_UNITS ?= 4
+DIE_RTL := rtl/mesh/megalane_mesh.sv rtl/die/brians_supercompute_die.sv
+DSIM := obj_die$(NUM_UNITS)/Vbrians_supercompute_die
+
+die-lint:
+	verilator --lint-only -Wall -Wno-fatal -GNUM_UNITS=256 --top-module brians_supercompute_die $(DIE_RTL)
+	@echo "die-lint: 256-unit (65,536-worker) mesh and die RTL clean"
+
+$(DSIM): $(DIE_RTL) tb/tb_die.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal --Mdir obj_die$(NUM_UNITS) \
+	  -GNUM_UNITS=$(NUM_UNITS) --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
+	  -CFLAGS "-O2 -std=c++17 -DNUM_UNITS=$(NUM_UNITS)"
+
+die-test: $(DSIM)
+	$(DSIM)
+
+getfactors-sw:
+	$(MAKE) -C sw/unit/getfactors
