@@ -407,8 +407,8 @@ activity.
    kernel in the 8 MB unit RAM and the HBM partition as memory, and runs jobs
    on lanes from user space (both lanes at once), every controller instruction
    checked against the model, at 3 controllers and 2 lanes; bare-metal tests
-   (jobs in RAM and in HBM) pass at 2 and 4 lanes; the full unit (16 lanes,
-   17 controllers) is lint clean.
+   (jobs in RAM and in HBM) pass at 2, 4 and 16 lanes (the full unit: 17
+   controllers, 256 workers), and the full unit is lint clean.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter.
 

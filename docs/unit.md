@@ -81,15 +81,18 @@ million controller instructions, OpenSBI and kernel included, checked one by
 one against the reference model.
 
 17 controllers: the per-controller cost (150-200 KB) now comes out of HBM, so
-a full unit's Linux has room. Simulating it is another matter: 17
-controllers and 256 workers boot far too slowly to run here (5 controllers
-and 4 lanes take about an hour to reach the scheduler), so the full size is
-checked by lint, and Linux at 3 controllers.
+a full unit's Linux has room. At full size the bare-metal unit test passes
+(`make unit-test UNIT_LANES=16`: 17 controllers, 16 lanes, 256 workers, every
+lane driven at once, twice, jobs in RAM and HBM; 94 thousand cycles, 1.2
+million controller instructions checked). Linux at full size is not
+simulated: the full unit runs at about 385 cycles per second here (the 3-
+controller unit at 19,000), so a boot of about 100 million cycles would take
+three days. The 17-controller image builds (`build.sh 16`) and starts.
 
 ## Tests
 
 | Target | What runs |
 |---|---|
 | `make unit-lint` | the full unit (16 lanes, 17 controllers) under Verilator `-Wall`: unit, lane and worker RTL clean |
-| `make unit-test` | `sw/unit/unit_test.S`: every lane controller drives its own lane at the same time, twice (stop, reset, restart; the second job and its results in HBM); the unit controller checks loads, stores, AMOs and LR/SC at both ends of HBM; checking all 16 results, doorbell values and W1C; every controller instruction in lockstep with the reference model, lane write-backs mirrored into the model memory |
+| `make unit-test [UNIT_LANES=16]` | `sw/unit/unit_test.S`: every lane controller drives its own lane at the same time, twice (stop, reset, restart; the second job and its results in HBM); the unit controller checks loads, stores, AMOs and LR/SC at both ends of HBM; checking all 16 results, doorbell values and W1C; every controller instruction in lockstep with the reference model, lane write-backs mirrored into the model memory |
 | `make unit-linux` | boots SMP Linux on the unit and, from the shell, runs lanerun on two lanes at once (two processes), then on all lanes from one process |
