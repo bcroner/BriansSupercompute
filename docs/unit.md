@@ -43,7 +43,7 @@ lands in HBM. The top 64 KB of HBM is reserved (no-map) for lane jobs.
 | kernel Image, initramfs (gzip) inside | 2.9 MB |
 | BusyBox, ~50 applets, static glibc | 1.0 MB |
 | lanerun (raw system calls, no libc) | 5 KB |
-| after boot, 3 controllers, 8 MB + 64 MB | 46 MB free, 45 MB available (SPARSEMEM) |
+| after boot, 3 controllers, 8 MB + 64 MB | 46 MB free, 45 MB available |
 
 Boot by boot, what it took:
 
@@ -70,16 +70,15 @@ reserved HBM region, invalidates each lane, starts its 16 workers, waits for
 all 16 doorbells, stops them, cleans the lane and checks every result and
 doorbell value. So the workers run from HBM and write their results there.
 
-**Result** (log in [`docs/logs/unit-linux-hbm-boot.log`](logs/unit-linux-hbm-boot.log)):
-SMP Linux on 3 controllers with 2 lanes, 8 MB + 64 MB, boots to the shell,
-runs `lanerun 2 0 & lanerun 2 1 & wait` (both lanes at once, from two
-processes on different CPUs) and then `lanerun 2 1 0`; all 64 worker results
-and doorbells are correct, with the job and its results in HBM. 79.1 million
-cycles; all 269.1 million controller instructions, OpenSBI and kernel
-included, checked one by one against the reference model. That run had
-FLATMEM (38 MB usable); with SPARSEMEM (fix 5) the same image boots to the
-shell with 50 MB total, 46 MB free. (Its 16 MB file test was too slow to
-simulate to the end; `make unit-linux` now writes 1 MB.)
+**Result** (`make unit-linux`, log in
+[`docs/logs/unit-linux-hbm-boot.log`](logs/unit-linux-hbm-boot.log)): SMP
+Linux on 3 controllers with 2 lanes, 8 MB + 64 MB (50 MB total, 46 MB free
+after boot), boots to the shell, writes a 1 MB file to tmpfs (in HBM), runs
+`lanerun 2 0 & lanerun 2 1 & wait` (both lanes at once, from two processes on
+different CPUs) and then `lanerun 2 1 0`; all 64 worker results and doorbells
+are correct, with the job and its results in HBM. 136 million cycles; all 448
+million controller instructions, OpenSBI and kernel included, checked one by
+one against the reference model.
 
 17 controllers: the per-controller cost (150-200 KB) now comes out of HBM, so
 a full unit's Linux has room. Simulating it is another matter: 17
