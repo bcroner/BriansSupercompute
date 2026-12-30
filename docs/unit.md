@@ -87,7 +87,10 @@ lane driven at once, twice, jobs in RAM and HBM; 94 thousand cycles, 1.2
 million controller instructions checked). Linux at full size is not
 simulated: the full unit runs at about 385 cycles per second here (the 3-
 controller unit at 19,000), so a boot of about 100 million cycles would take
-three days. The 17-controller image builds (`build.sh 16`) and starts.
+three days. The 17-controller image builds (`build.sh 16`) and starts; it is
+checked in as `prebuilt/unit16-fw_payload.bin` so the full-size boot can run
+on any machine with Verilator: `make unit-linux-full` (on a Mac,
+`caffeinate -i make unit-linux-full`, console in `build/unit16-linux.log`).
 
 ## Tests
 

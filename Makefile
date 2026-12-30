@@ -13,7 +13,7 @@
 RVGCC   ?= riscv64-unknown-elf-gcc
 WFLAGS  := -march=rv64imac_zicsr_zifencei_zicbom -mabi=lp64 -mcmodel=medany -static -nostdlib -nostartfiles
 CXX     ?= g++
-JOBS    ?= $(shell nproc)
+JOBS    ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu)
 RVTESTS_COMMIT := d11abcf43810c3f3abcb3e033d4b7de165cd07e7
 
 # riscv-tests suites for the worker: user-level I, M, A, C and machine-level.
@@ -172,3 +172,15 @@ unit-linux: $(USIM) build/unit-linux/fw_payload.bin
 	$(USIM) +bin=build/unit-linux/fw_payload.bin@0x80000000 +maxcycles=4000000000 +verbose '+input_after=# ' \
 	  '+input=grep -c ^processor /proc/cpuinfo; free; head -c 1048576 /dev/zero > /tmp/big && wc -c /tmp/big && free && rm /tmp/big; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42'
+
+# The full unit (17 controllers, 16 lanes, 256 workers) booting SMP Linux: about a day or more of
+# simulation. Uses the prebuilt image (prebuilt/unit16-fw_payload.bin, from sw/unit/linux/build.sh 16),
+# so it needs only Verilator and a C++ compiler (macOS: brew install verilator). Console in
+# build/unit16-linux.log. On a Mac run it as: caffeinate -i make unit-linux-full
+UNIT16_FW ?= prebuilt/unit16-fw_payload.bin
+unit-linux-full:
+	@mkdir -p build
+	$(MAKE) unit-sim UNIT_LANES=16
+	obj_unit16/Vunit +bin=$(UNIT16_FW)@0x80000000 +maxcycles=20000000000 +verbose '+input_after=# ' \
+	  '+input=grep -c ^processor /proc/cpuinfo; free; lanerun 16 0 & lanerun 16 1 & lanerun 16 2 & lanerun 16 3 & lanerun 16 4 & lanerun 16 5 & lanerun 16 6 & lanerun 16 7 & lanerun 16 8 & lanerun 16 9 & lanerun 16 10 & lanerun 16 11 & lanerun 16 12 & lanerun 16 13 & lanerun 16 14 & lanerun 16 15 & wait; lanerun 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
+	  '+exit_on=UNIT-LINUX-42' 2>&1 | tee build/unit16-linux.log
