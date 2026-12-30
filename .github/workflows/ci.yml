@@ -35,3 +35,7 @@ jobs:
         run: make unit-lint
       - name: Unit, 2 lanes, bare metal (controllers in lockstep, lanes driven in parallel)
         run: make unit-test UNIT_LANES=2
+      - name: Die lint at full 256-unit (65,536-worker) scale
+        run: make die-lint
+      - name: Multi-unit getfactors 3SAT execution across 2 units (64 RV64IMAC workers)
+        run: make die-sat3 NUM_UNITS=2 UNIT_LANES=2

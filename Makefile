@@ -186,21 +186,24 @@ unit-linux-full:
 	  '+exit_on=UNIT-LINUX-42' 2>&1 | tee build/unit16-linux.log
 
 # ---------------------------------------------------------------- die mesh (step 5)
-NUM_UNITS ?= 4
-DIE_RTL := rtl/mesh/megalane_mesh.sv rtl/die/brians_supercompute_die.sv
-DSIM := obj_die$(NUM_UNITS)/Vbrians_supercompute_die
+NUM_UNITS ?= 2
+DIE_RTL := $(UNIT_RTL) rtl/mesh/megalane_mesh.sv rtl/die/brians_supercompute_die.sv
+DSIM := obj_die$(NUM_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
 die-lint:
-	verilator --lint-only -Wall -Wno-fatal -GNUM_UNITS=256 --top-module brians_supercompute_die $(DIE_RTL)
-	@echo "die-lint: 256-unit (65,536-worker) mesh and die RTL clean"
-
-$(DSIM): $(DIE_RTL) tb/tb_die.cpp
-	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal --Mdir obj_die$(NUM_UNITS) \
-	  -GNUM_UNITS=$(NUM_UNITS) --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
-	  -CFLAGS "-O2 -std=c++17 -DNUM_UNITS=$(NUM_UNITS)"
-
-die-test: $(DSIM)
-	$(DSIM)
+	@verilator --lint-only -Wall -Wno-fatal -GNUM_UNITS=256 +define+UNIT_LANES=16 $(CTRL_VFLAGS) --top-module brians_supercompute_die $(DIE_RTL) 2>&1 | \
+	  grep -E "^%(Warning|Error)" | grep -E "rtl/(die|mesh|unit|lane|worker)/|%Error" ; test $$? -eq 1
+	@echo "die-lint: 256-unit (65,536-worker) die, mesh, unit, lane and worker RTL clean"
 
 getfactors-sw:
-	$(MAKE) -C sw/unit/getfactors
+	$(MAKE) -C sw/unit/getfactors UNIT_LANES=$(UNIT_LANES)
+
+$(DSIM): $(DIE_RTL) tb/tb_die_sat3.cpp tb/elf.hpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_die$(NUM_UNITS)_l$(UNIT_LANES) \
+	  +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) $(CTRL_VFLAGS) \
+	  -GNUM_UNITS=$(NUM_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GUNIT_HBM_MB=$(UNIT_HBM_MB) \
+	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die_sat3.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS) -DUNIT_LANES=$(UNIT_LANES)"
+
+die-sat3: $(DSIM) getfactors-sw
+	$(DSIM)
