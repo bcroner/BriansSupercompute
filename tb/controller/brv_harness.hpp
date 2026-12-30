@@ -43,7 +43,11 @@ public:
     static constexpr uint64_t RAM_BYTES = 8ULL << 20;
 #endif
 
+#ifdef UNIT_HBM_MB
+    iss::Memory mem{RAM_BYTES, uint64_t(UNIT_HBM_MB) << 20};   // unit: RAM + HBM partition
+#else
     iss::Memory mem{RAM_BYTES};
+#endif
     std::vector<iss::Hart> harts;
     struct Store { uint64_t addr; unsigned n; uint64_t data; };
     std::vector<Store> pending;

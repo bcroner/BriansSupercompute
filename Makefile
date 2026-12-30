@@ -118,6 +118,7 @@ lane-random: $(LSIM)
 
 # ---------------------------------------------------------------- unit (step 4)
 UNIT_LANES ?= 2
+UNIT_HBM_MB ?= 64
 CTRL_VFLAGS ?= +define+BRV_WIDTH=2 +define+BRV_ROB=32
 CTRL_RTL := rtl/controller/pkg/riscv_mclass_pkg.sv \
        rtl/controller/frontend/tage_predictor.sv rtl/controller/frontend/fetch_10wide.sv rtl/controller/frontend/decode_10wide.sv \
@@ -140,8 +141,8 @@ $(SOFTFLOAT):
 USIM := obj_unit$(UNIT_LANES)/Vunit
 $(USIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
 	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_unit$(UNIT_LANES) \
-	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
-	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES)" \
+	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) $(CTRL_VFLAGS) --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES) -DUNIT_HBM_MB=$(UNIT_HBM_MB)" \
 	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit.log; false)
 
 unit-sim: $(USIM)
@@ -149,7 +150,7 @@ unit-sim: $(USIM)
 build/unit_test$(UNIT_LANES).elf: sw/unit/unit_test.S sw/unit/link.ld
 	@mkdir -p build
 	$(RVGCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -static -nostdlib -nostartfiles \
-	  -DNL=$(UNIT_LANES) -Wl,--no-warn-rwx-segments -T sw/unit/link.ld $< -o $@
+	  -DNL=$(UNIT_LANES) -DHBM_BYTES='($(UNIT_HBM_MB) << 20)' -Wl,--no-warn-rwx-segments -T sw/unit/link.ld $< -o $@
 
 # NL lane controllers drive their lanes at once, twice each; the controllers in lockstep with their model
 unit-test: $(USIM) build/unit_test$(UNIT_LANES).elf
@@ -169,5 +170,5 @@ build/unit-linux/fw_payload.bin: sw/unit/linux/*
 # two lanerun processes at once (SMP), then all lanes from one process
 unit-linux: $(USIM) build/unit-linux/fw_payload.bin
 	$(USIM) +bin=build/unit-linux/fw_payload.bin@0x80000000 +maxcycles=4000000000 +verbose '+input_after=# ' \
-	  '+input=cat /proc/cpuinfo | grep -c hart; free; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
+	  '+input=grep -c ^processor /proc/cpuinfo; free; head -c 1048576 /dev/zero > /tmp/big && wc -c /tmp/big && free && rm /tmp/big; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42'

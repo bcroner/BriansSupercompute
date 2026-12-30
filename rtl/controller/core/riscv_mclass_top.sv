@@ -7,7 +7,9 @@ module riscv_mclass_top
     import riscv_mclass_pkg::*;
 #(
     parameter logic [63:0] RAM_BASE  = 64'h8000_0000,
-    parameter logic [63:0] RAM_BYTES = 64'h0080_0000
+    parameter logic [63:0] RAM_BYTES = 64'h0080_0000,
+    parameter logic [63:0] MEM2_BASE = 64'h1_0000_0000,
+    parameter logic [63:0] MEM2_BYTES = 64'h0
 )(
     input  logic                    clk,
     input  logic                    rst_n,
@@ -393,7 +395,7 @@ module riscv_mclass_top
         .mdu_wb_data_o (mdu_wb_data)
     );
 
-    rob_640 #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES)) u_rob (
+    rob_640 #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES), .MEM2_BASE(MEM2_BASE), .MEM2_BYTES(MEM2_BYTES)) u_rob (
         .clk           (clk),
         .rst_n         (rst_n),
         .hart_id_i     (hart_id_i),

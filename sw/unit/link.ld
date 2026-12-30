@@ -10,4 +10,5 @@ SECTIONS
   . = ALIGN(16);
   . += 0x10000;
   _stack_top = .;
+  .hbm 0x100000000 : { *(.hbm .hbm.*) }      /* the unit's HBM partition */
 }

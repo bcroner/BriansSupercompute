@@ -6,7 +6,10 @@
 //   * NL lanes of 16 workers (rtl/lane/lane.sv). Lane k's control registers
 //     are at 0x2000_0000 + (k << 20) (4 KB used); its workers' hart ids are
 //     NL + 1 + 16k + w.
-//   * Unit RAM, 8 MB at 0x8000_0000 (behavioral). The controllers use it
+//   * Unit RAM, 8 MB at 0x8000_0000, and the unit's HBM partition at
+//     0x1_0000_0000 (256 MB on the die), both behavioral here and treated
+//     alike: cached by the L1Ds, page tables may live in either, lanes cache
+//     both. The controllers use it
 //     through one round-robin bus (one transaction per cycle; every store is
 //     broadcast to all L1Ds, atomics are done by the bus, as in the BriansRISCV
 //     cluster). The lanes' refill ports read whole lines from it; a lane's
@@ -33,7 +36,13 @@ module unit
 `endif
     parameter int unsigned MEM_LAT   = 4,                // lane line read latency, cycles
     parameter logic [63:0] RAM_BASE  = 64'h8000_0000,
-    parameter logic [63:0] RAM_BYTES = 64'h0080_0000    // 8 MB
+    parameter logic [63:0] RAM_BYTES = 64'h0080_0000,   // 8 MB
+    parameter logic [63:0] HBM_BASE  = 64'h1_0000_0000,
+`ifdef UNIT_HBM_MB
+    parameter logic [63:0] HBM_BYTES = 64'(`UNIT_HBM_MB) << 20
+`else
+    parameter logic [63:0] HBM_BYTES = 64'h1000_0000    // 256 MB
+`endif
 )(
     input  logic                    clk,
     input  logic                    rst_n,
@@ -63,7 +72,8 @@ module unit
     output logic [63:0]             minstret_o      [NL+1]
 );
     localparam int unsigned NUM_CORES = NL + 1;
-    localparam int unsigned MEM_WORDS = 32'(RAM_BYTES / 8);
+    localparam int unsigned RAM_WORDS = 32'(RAM_BYTES / 8);
+    localparam int unsigned MEM_WORDS = RAM_WORDS + 32'(HBM_BYTES / 8);
     localparam int unsigned MB        = $clog2(MEM_WORDS);
     localparam logic [63:0] CLINT     = 64'h0200_0000;
     localparam logic [63:0] UART      = 64'h1000_0000;
@@ -79,12 +89,18 @@ module unit
     initial for (int i = 0; i < MEM_WORDS; i++) mem[i] = '0;
 `endif
 
+    // "RAM" below means memory: the 8 MB unit RAM or the HBM partition (behavioral here;
+    // on the die it is reached through the mega-lane, step 5)
     function automatic logic in_ram(input logic [63:0] a);
-        return a >= RAM_BASE && a < RAM_BASE + RAM_BYTES;
+        return (a >= RAM_BASE && a < RAM_BASE + RAM_BYTES) || (a >= HBM_BASE && a < HBM_BASE + HBM_BYTES);
     endfunction
 
     function automatic logic [MB-1:0] widx(input logic [63:0] a);
         logic [63:0] off;
+        if (a >= HBM_BASE) begin
+            off = a - HBM_BASE;
+            return MB'(RAM_WORDS) + off[MB+2:3];
+        end
         off = a - RAM_BASE;
         return off[MB+2:3];
     endfunction
@@ -126,7 +142,9 @@ module unit
             riscv_soc_tile #(
                 .CORE_HART_ID(8'(c)),
                 .RAM_BASE    (RAM_BASE),
-                .RAM_BYTES   (RAM_BYTES)
+                .RAM_BYTES   (RAM_BYTES),
+                .MEM2_BASE   (HBM_BASE),
+                .MEM2_BYTES  (HBM_BYTES)
             ) u_tile (
                 .clk           (clk),
                 .rst_n         (rst_n),
@@ -192,7 +210,8 @@ module unit
     generate
         for (gl = 0; gl < NL; gl++) begin : gen_lane
             logic [15:0] sleep, rv;
-            lane #(.NW(16), .HART_BASE(64'(NL) + 64'd1 + 64'(16 * gl)), .RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES)) u_lane (
+            lane #(.NW(16), .HART_BASE(64'(NL) + 64'd1 + 64'(16 * gl)), .RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES),
+                   .HBM_BASE(HBM_BASE), .HBM_BYTES(HBM_BYTES)) u_lane (
                 .clk(clk), .rst_n(rst_n), .mtime_i(mtime),
                 .mem_req_o(l_req[gl]), .mem_we_o(l_we[gl]), .mem_addr_o(l_addr[gl]),
                 .mem_wdata_o(l_wdata[gl]), .mem_wmask_o(l_wmask[gl]),

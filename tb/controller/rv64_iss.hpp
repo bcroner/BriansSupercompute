@@ -19,17 +19,24 @@ extern "C" {
 namespace iss {
 
 struct Memory {
-    uint64_t base = 0x80000000ULL;
-    std::vector<uint8_t> bytes;
-    explicit Memory(uint64_t size) : bytes(size, 0) {}
-    bool in_ram(uint64_t a, unsigned n) const { return a >= base && a - base + n <= bytes.size(); }
+    // RAM at base, and an optional second region at base2 (the unit's HBM partition)
+    uint64_t base = 0x80000000ULL, base2 = 0x100000000ULL;
+    std::vector<uint8_t> bytes, bytes2;
+    explicit Memory(uint64_t size, uint64_t size2 = 0) : bytes(size, 0), bytes2(size2, 0) {}
+    bool in_ram(uint64_t a, unsigned n) const {
+        return (a >= base && a - base + n <= bytes.size()) || (a >= base2 && a - base2 + n <= bytes2.size());
+    }
+    uint8_t* at(uint64_t a) { return a >= base2 && a - base2 < bytes2.size() ? &bytes2[a - base2] : &bytes[a - base]; }
+    const uint8_t* at(uint64_t a) const { return const_cast<Memory*>(this)->at(a); }
     uint64_t read(uint64_t a, unsigned n) const {
         uint64_t v = 0;
-        for (unsigned i = 0; i < n; ++i) v |= uint64_t(bytes[a - base + i]) << (8 * i);
+        const uint8_t* p = at(a);
+        for (unsigned i = 0; i < n; ++i) v |= uint64_t(p[i]) << (8 * i);
         return v;
     }
     void write(uint64_t a, unsigned n, uint64_t v) {
-        for (unsigned i = 0; i < n; ++i) bytes[a - base + i] = uint8_t(v >> (8 * i));
+        uint8_t* p = at(a);
+        for (unsigned i = 0; i < n; ++i) p[i] = uint8_t(v >> (8 * i));
     }
 };
 

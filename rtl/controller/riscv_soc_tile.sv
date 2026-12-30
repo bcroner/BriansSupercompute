@@ -4,7 +4,9 @@ module riscv_soc_tile
 #(
     parameter logic [7:0]  CORE_HART_ID = 8'd0,
     parameter logic [63:0] RAM_BASE     = 64'h8000_0000,
-    parameter logic [63:0] RAM_BYTES    = 64'h0080_0000
+    parameter logic [63:0] RAM_BYTES    = 64'h0080_0000,
+    parameter logic [63:0] MEM2_BASE    = 64'h1_0000_0000,   // a second memory region (unit: HBM partition)
+    parameter logic [63:0] MEM2_BYTES   = 64'h0
 )(
     input  logic                    clk,
     input  logic                    rst_n,
@@ -51,7 +53,7 @@ module riscv_soc_tile
     logic            branch_flush, imem2_req;
     logic [XLEN-1:0] recover_pc;
 
-    riscv_mclass_top #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES)) u_core (
+    riscv_mclass_top #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES), .MEM2_BASE(MEM2_BASE), .MEM2_BYTES(MEM2_BYTES)) u_core (
         .clk           (clk),
         .rst_n         (rst_n),
         .hart_id_i     (64'(CORE_HART_ID)),
@@ -84,7 +86,7 @@ module riscv_soc_tile
         .minstret_o    (minstret_o)
     );
 
-    l1d_cache #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES)) u_l1d (
+    l1d_cache #(.RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES), .MEM2_BASE(MEM2_BASE), .MEM2_BYTES(MEM2_BYTES)) u_l1d (
         .clk          (clk),
         .rst_n        (rst_n),
         .req_i        (dreq),

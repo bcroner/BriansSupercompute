@@ -10,7 +10,9 @@ module l1d_cache
 #(
     parameter int unsigned     LINES     = 128,
     parameter logic [63:0]     RAM_BASE  = 64'h8000_0000,
-    parameter logic [63:0]     RAM_BYTES = 64'h0080_0000
+    parameter logic [63:0]     RAM_BYTES = 64'h0080_0000,
+    parameter logic [63:0]     MEM2_BASE = 64'h1_0000_0000,
+    parameter logic [63:0]     MEM2_BYTES = 64'h0
 )(
     input  logic          clk,
     input  logic          rst_n,
@@ -55,7 +57,8 @@ module l1d_cache
 
     wire [IB-1:0] idx       = addr_i[6 +: IB];
     wire [TB-1:0] atag      = addr_i[63 -: TB];
-    wire          cacheable = (addr_i >= RAM_BASE) && (addr_i < RAM_BASE + RAM_BYTES);
+    wire          cacheable = ((addr_i >= RAM_BASE) && (addr_i < RAM_BASE + RAM_BYTES)) ||
+                              ((addr_i >= MEM2_BASE) && (addr_i < MEM2_BASE + MEM2_BYTES));
     wire          hit       = cacheable && valid[idx] && tag[idx] == atag;
 
     logic [7:0] mask;

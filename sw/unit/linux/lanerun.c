@@ -13,7 +13,9 @@
 // unit's 8 MB.
 typedef unsigned long u64;
 typedef unsigned int u32;
-#define JOB_PA   0x807E0000UL
+#ifndef JOB_PA
+#define JOB_PA   0x103FF0000UL     /* top 64 KB of a 64 MB HBM partition (build.sh sets it) */
+#endif
 #define JOB_SIZE 0x10000UL
 #define LANES_PA 0x20000000UL
 

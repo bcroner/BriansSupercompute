@@ -1,4 +1,4 @@
-# Lane job used from Linux (lanerun): linked at JOB_PA, run by every worker.
+# Lane job used from Linux (lanerun): linked at JOB_PA (top of HBM), run by every worker.
 #   JOB_PA + 0x7F8: hart id of worker 0 of lane 0 (written by lanerun)
 #   JOB_PA + 0x1000 + 8 * i: result of worker i (i = hart id - that base)
 # Each worker computes f(hart id) (as lanerun does), stores it, and rings its

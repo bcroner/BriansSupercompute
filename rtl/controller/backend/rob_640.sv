@@ -25,7 +25,9 @@ module rob_640
     import riscv_mclass_pkg::*;
 #(
     parameter logic [63:0] RAM_BASE  = 64'h8000_0000,   // page tables must live in RAM
-    parameter logic [63:0] RAM_BYTES = 64'h0080_0000
+    parameter logic [63:0] RAM_BYTES = 64'h0080_0000,
+    parameter logic [63:0] MEM2_BASE = 64'h1_0000_0000,  // ... or in the second memory region
+    parameter logic [63:0] MEM2_BYTES = 64'h0
 )(
     input  logic                     clk,
     input  logic                     rst_n,
@@ -406,7 +408,8 @@ module rob_640
         hd_go    = (count != '0) && !irq_take && hd.done && !hd.exc &&
                    ((hd_mem && !hd_mis && !(hd.is_fp && st_fs == 2'd0)) || hd.cls == C_IWALK);
         w_start  = hd_go && hd_xlat && hd_canon && !tlb_hit_i && !w_fault && !w_afault && !w_active;
-        w_addr_bad = !(w_addr >= RAM_BASE && w_addr < RAM_BASE + RAM_BYTES) || !pm_ok_w;
+        w_addr_bad = !((w_addr >= RAM_BASE && w_addr < RAM_BASE + RAM_BYTES) ||
+                       (w_addr >= MEM2_BASE && w_addr < MEM2_BASE + MEM2_BYTES)) || !pm_ok_w;
 
         dreq_o    = (w_active && !w_addr_bad) || (hd_go && hd_mem && xl_ready && pm_ok_hd);
         dwe_o     = !w_active && (hd.cls == C_STORE);

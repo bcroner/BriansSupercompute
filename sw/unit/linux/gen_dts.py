@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""Device tree for a BriansSupercompute unit: NL + 1 controllers, 8 MB unit RAM.
+"""Device tree for a BriansSupercompute unit: NL + 1 controllers, 8 MB unit RAM
+and the unit's HBM partition (256 MB on the die).
 
-    gen_dts.py NL > unit.dts
+    gen_dts.py NL [HBM_MB] > unit.dts
 
-The top of RAM holds, below OpenSBI's copy of this tree (0x807F0000), a
-64 KB region for lane jobs (0x807E0000), reserved with no-map so Linux never
-uses it; user space reaches it and the lane registers through /dev/mem.
+Linux gets both as memory: the kernel image sits in the 8 MB, and memblock
+allocates top-down, so most of what the kernel and user space allocate lands
+in HBM. The top 64 KB of HBM is reserved (no-map) for lane jobs; user space
+reaches it and the lane registers through /dev/mem.
+
+threads-max: the kernel sizes it from RAM; in 8 MB alone it came to about 30,
+fewer than the kernel threads of three CPUs. It is set on the command line.
+swiotlb=noforce: with memory above 4 GB the kernel would otherwise carve DMA
+bounce buffers out of the only memory below 4 GB, the 8 MB (nothing here DMAs).
 """
 import sys
 
 nl = int(sys.argv[1]) if len(sys.argv) > 1 else 2
+hbm = (int(sys.argv[2]) if len(sys.argv) > 2 else 256) << 20
+job = 0x100000000 + hbm - 0x10000
 nh = nl + 1
 cpus, clint, plic = [], [], []
 for h in range(nh):
@@ -46,7 +55,7 @@ print(f"""/dts-v1/;
     model = "BriansSupercompute unit, {nl} lanes";
 
     chosen {{
-        bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512";
+        bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce";
         stdout-path = "/soc/serial@10000000";
     }};
 
@@ -62,12 +71,17 @@ print(f"""/dts-v1/;
         reg = <0x0 0x80000000 0x0 0x00800000>;
     }};
 
+    memory@100000000 {{
+        device_type = "memory";
+        reg = <0x1 0x00000000 0x0 0x{hbm:08x}>;
+    }};
+
     reserved-memory {{
         #address-cells = <2>;
         #size-cells = <2>;
         ranges;
-        lane_jobs: lane-jobs@807e0000 {{
-            reg = <0x0 0x807e0000 0x0 0x10000>;
+        lane_jobs: lane-jobs@{job:x} {{
+            reg = <0x{job >> 32:x} 0x{job & 0xffffffff:08x} 0x0 0x10000>;
             no-map;
         }};
     }};

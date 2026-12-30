@@ -403,12 +403,12 @@ activity.
    operations; an end-to-end test. **Done**: [`docs/lane.md`](docs/lane.md);
    `make test`.
 4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
-   lanes. **Done at 3 controllers and 2 lanes**: [`docs/unit.md`](docs/unit.md).
-   SMP Linux boots from the 8 MB unit RAM and runs jobs on both lanes at once
-   from user space, every controller instruction checked against the model;
-   bare-metal tests pass at 2 and 4 lanes; the full unit (16 lanes, 17
-   controllers) is lint clean. 17 controllers' Linux needs more than 8 MB:
-   the HBM partition as a second memory node comes with step 5.
+   lanes. **Done**: [`docs/unit.md`](docs/unit.md). SMP Linux boots with its
+   kernel in the 8 MB unit RAM and the HBM partition as memory, and runs jobs
+   on lanes from user space (both lanes at once), every controller instruction
+   checked against the model, at 3 controllers and 2 lanes; bare-metal tests
+   (jobs in RAM and in HBM) pass at 2 and 4 lanes; the full unit (16 lanes,
+   17 controllers) is lint clean.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter.
 
