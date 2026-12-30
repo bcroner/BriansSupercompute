@@ -1,0 +1,62 @@
+/dts-v1/;
+
+/ {
+    compatible = "bcroner,brians-supercompute";
+    model = "BriansSupercompute Multipurpose Many-Core Chip (bcroner/getfactors 3SAT)";
+    #address-cells = <2>;
+    #size-cells = <2>;
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        timebase-frequency = <10000000>;
+
+        cpu@0 {
+            device_type = "cpu";
+            reg = <0>;
+            compatible = "bcroner,brians-arch-rv64", "riscv";
+            riscv,isa = "rv64imafdc";
+            mmu-type = "riscv,sv39";
+            numa-node-id = <0>;
+        };
+    };
+
+    /* HBM3 Controller 0 (NUMA Node 0 - 16 GiB at 0x1_0000_0000) */
+    memory@100000000 {
+        device_type = "memory";
+        reg = <0x00000001 0x00000000 0x00000004 0x00000000>;
+        numa-node-id = <0>;
+    };
+
+    /* HBM3 Controller 1 (NUMA Node 1 - 16 GiB at 0x5_0000_0000) */
+    memory@500000000 {
+        device_type = "memory";
+        reg = <0x00000005 0x00000000 0x00000004 0x00000000>;
+        numa-node-id = <1>;
+    };
+
+    /* HBM3 Controller 2 (NUMA Node 2 - 16 GiB at 0x9_0000_0000) */
+    memory@900000000 {
+        device_type = "memory";
+        reg = <0x00000009 0x00000000 0x00000004 0x00000000>;
+        numa-node-id = <2>;
+    };
+
+    soc {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        compatible = "simple-bus";
+        ranges;
+
+        boner_cdcl@30002000 {
+            compatible = "bcroner,boner-cdcl-hbm";
+            reg = <0x0 0x30002000 0x0 0x1000>;
+            numa-node-id = <0>;
+        };
+
+        omnibus_fabric@30010000 {
+            compatible = "bcroner,brians-omnibus";
+            reg = <0x0 0x30010000 0x0 0x4000>;
+        };
+    };
+};

@@ -2,3 +2,4 @@ build/
 obj_*/
 obj_*.log
 __pycache__/
+sim/build/
