@@ -17,8 +17,10 @@ uint64_t hbm_reads = 0, hbm_writes = 0;
 
 void tick()
 {
-    // the mesh edge port: answer the DMA engine's request next cycle
-    bool req = t->hbm_req_o;
+    // the mesh edge port: answer the DMA engine's request next cycle. The
+    // engine holds its request until the answer, so count only the first cycle
+    // of each access.
+    bool req = t->hbm_req_o && !t->hbm_rsp_i;
     uint64_t addr = t->hbm_addr_o, wdata = t->hbm_wdata_o;
     bool we = t->hbm_we_o;
 

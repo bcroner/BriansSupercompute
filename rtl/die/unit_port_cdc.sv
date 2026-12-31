@@ -11,7 +11,7 @@
 // handshake. A deeper FIFO would be the way to pipeline several outstanding
 // transactions, which this port does not do.
 //
-// Cost: about two unit clocks plus two die clocks per access on top of the
+// Cost: about four unit clocks plus four die clocks per access on top of the
 // mesh and HBM latency.
 module unit_port_cdc (
     // unit side
@@ -35,44 +35,86 @@ module unit_port_cdc (
     input  logic        d_ready_i,
     input  logic [63:0] d_rdata_i
 );
-    // the unit's request, into the die clock
-    logic req_s1, req_s2;
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin req_s1 <= 1'b0; req_s2 <= 1'b0; end
-        else        begin req_s1 <= u_req_i; req_s2 <= req_s1; end
+    // ---------------- unit side ----------------
+    // A four-phase handshake: the unit's request is latched here with its
+    // payload, the answer is taken for exactly one unit clock, and the next
+    // request waits until the die side has seen the request drop. Passing
+    // u_req_i straight across instead would let the unit start its next access
+    // while the old answer was still on its way back through the
+    // synchronisers, and take that stale answer for the new access.
+    typedef enum logic [1:0] { U_IDLE, U_REQ, U_ACK, U_REC } ust_e;
+    ust_e        ust;
+    logic        ureq, we_q;
+    logic [63:0] addr_q, wdata_q;
+    logic [7:0]  wmask_q;
+    logic        done_s1, done_s2;
+    logic        done;
+
+    always_ff @(posedge uclk or negedge urst_n) begin
+        if (!urst_n) begin
+            ust     <= U_IDLE;
+            ureq    <= 1'b0;
+            we_q    <= 1'b0;
+            addr_q  <= '0;
+            wdata_q <= '0;
+            wmask_q <= '0;
+            done_s1 <= 1'b0;
+            done_s2 <= 1'b0;
+        end else begin
+            done_s1 <= done;
+            done_s2 <= done_s1;
+            case (ust)
+                U_IDLE: if (u_req_i) begin
+                    ureq    <= 1'b1;
+                    we_q    <= u_we_i;
+                    addr_q  <= u_addr_i;
+                    wdata_q <= u_wdata_i;
+                    wmask_q <= u_wmask_i;
+                    ust     <= U_REQ;
+                end
+                U_REQ: if (done_s2) ust <= U_ACK;       // the answer is here
+                U_ACK: begin                            // u_ready_o, one unit clock
+                    ureq <= 1'b0;
+                    ust  <= U_REC;
+                end
+                U_REC: if (!done_s2) ust <= U_IDLE;     // the die side has let go
+                default: ust <= U_IDLE;
+            endcase
+        end
     end
 
-    logic        pending, done;
+    assign u_ready_o = ust == U_ACK;
+    assign u_rdata_o = rdata_q;        // held by the die side until the request drops
+
+    // ---------------- die side ----------------
+    logic req_s1, req_s2;
+    logic        pending;
     logic [63:0] rdata_q;
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            req_s1  <= 1'b0;
+            req_s2  <= 1'b0;
             pending <= 1'b0;
             done    <= 1'b0;
             rdata_q <= '0;
         end else begin
-            if (!pending && !done && req_s2)   pending <= 1'b1;
+            req_s1 <= ureq;
+            req_s2 <= req_s1;
+            if (!pending && !done && req_s2) pending <= 1'b1;
             if (pending && d_ready_i) begin
                 pending <= 1'b0;
                 done    <= 1'b1;
                 rdata_q <= d_rdata_i;
             end
-            if (done && !req_s2)               done <= 1'b0;   // the unit has taken it
+            if (done && !req_s2)             done <= 1'b0;
         end
     end
 
     assign d_req_o   = pending;
-    assign d_we_o    = u_we_i;
-    assign d_addr_o  = u_addr_i;
-    assign d_wdata_o = u_wdata_i;
-    assign d_wmask_o = u_wmask_i;
+    assign d_we_o    = we_q;
+    assign d_addr_o  = addr_q;
+    assign d_wdata_o = wdata_q;
+    assign d_wmask_o = wmask_q;
 
-    // the answer, back into the unit's clock
-    logic done_s1, done_s2;
-    always_ff @(posedge uclk or negedge urst_n) begin
-        if (!urst_n) begin done_s1 <= 1'b0; done_s2 <= 1'b0; end
-        else         begin done_s1 <= done; done_s2 <= done_s1; end
-    end
-
-    assign u_ready_o = done_s2;
-    assign u_rdata_o = rdata_q;        // stable while done
 endmodule : unit_port_cdc

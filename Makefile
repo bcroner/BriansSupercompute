@@ -10,6 +10,7 @@
 #
 #   make sat3-ref       the worker's getfactors solver port against the original solver
 #   make sat3-iss       the worker image on the worker reference model, all partitions
+#   make cdc-test       the unit-to-mesh clock-domain crossing (spec 5.5)
 #   make pcie-test      the board link to the BriansArch package (docs/die.md)
 #
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
@@ -36,7 +37,7 @@ WORKER_SKIP   := rv64ui-p-ma_data rv64mi-p-breakpoint
 
 WORKER_RTL := rtl/worker/worker_pmp.sv rtl/worker/worker_muldiv.sv rtl/worker/worker_core.sv
 
-.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean pcie-lint pcie-test sat3-ref sat3-iss
+.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean pcie-lint pcie-test cdc-test sat3-ref sat3-iss
 RANDOM_N ?= 20
 
 build/riscv-tests:
@@ -274,6 +275,16 @@ build/sat3_worker_iss: tb/sat3_worker_iss.cpp tb/worker_iss.hpp tb/elf.hpp sw/un
 
 sat3-iss: build/sat3_worker_iss die-sw
 	build/sat3_worker_iss build/die/worker_sat3.elf build/die/instance.bin 7 128
+
+# The crossing between a unit and the mesh, on its own (spec 5.5)
+CSIM := obj_cdc/Vunit_port_cdc
+$(CSIM): rtl/die/unit_port_cdc.sv tb/tb_cdc.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module unit_port_cdc --Mdir obj_cdc \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/unit_port_cdc.sv $(CURDIR)/tb/tb_cdc.cpp > obj_cdc.log 2>&1 || (tail -30 obj_cdc.log; false)
+
+cdc-test: $(CSIM)
+	$(CSIM) +ops=400 +seed=1
+	$(CSIM) +ops=400 +seed=7
 
 # The board link to the BriansArch package, on its own (docs/die.md)
 PSIM := obj_pcie/Vpcie_link
