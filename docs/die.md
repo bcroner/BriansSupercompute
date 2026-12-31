@@ -174,9 +174,24 @@ units.
 ## Each unit's HBM partition, over the mega-lane (spec 5.3)
 
 A unit's window at `0x1_0000_0000` is not memory inside the unit: it is that
-unit's own slice of the die's HBM, `UNIT_HBM_MB` wide, starting at
-`HBM_PART_BASE + unit * UNIT_HBM_MB`, reached over the die port through the
-row's mega-lane cache like everything else the unit reads from HBM. A unit's
+unit's own slice of the die's HBM, reached over the die port through the row's
+mega-lane cache like everything else the unit reads from HBM.
+
+How the 64 GB is divided: the bottom `HBM_SHARED_MB` is the clusters' shared
+area -- the job of this document lives there, and every unit reads it through
+its mega-lane cache -- and what is left is divided equally between the units, so
+
+```
+partition base  = HBM_SHARED_MB + unit * partition size
+partition size  = (HBM_TOTAL_MB - HBM_SHARED_MB) / NUM_UNITS
+```
+
+On the die that is 64 GB, a 256 MB shared area and 256 units, so **255 MB per
+unit**, not the 256 MB the spec first asked for: a unit can only reach HBM, so
+the area the clusters hand jobs through has to come out of the same 64 GB. In
+simulation it is 16 MB, 4 MB shared and 3 MB per unit at four units. The die
+refuses to elaborate if the shared area leaves nothing, or if the units do not
+fit in what is left. A unit's
 number comes in on a port rather than as a parameter, so all 256 units are one
 parameterization: with a per-unit parameter instead, Verilator's hierarchical
 build (`make die-full`) has 256 distinct blocks to elaborate and takes more than

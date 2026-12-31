@@ -188,8 +188,10 @@ compute die. Each unit's 8 MB takes about 1.7 mm^2, about the same as a unit
 tile, so every unit's memory sits directly above it with short vertical links
 and no sharing.
 
-**Plus a private HBM partition:** HBM's 64 GB is split into 256 hardware-
-enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
+**Plus a private HBM partition:** HBM's 64 GB is split into a shared area for
+the clusters and 256 hardware-enforced partitions, one per unit -- 255 MB each
+with a 256 MB shared area, since a unit can only reach HBM, so the area the
+clusters hand jobs through has to come out of the same 64 GB. Unit Linux sees it as a second, slower memory
 node (page cache, larger user data, worker datasets).
 
 As built ([`docs/die.md`](docs/die.md), `HBM_VIA_DIE`): the unit's window at
@@ -439,6 +441,8 @@ activity.
 5. PCIe Gen6 or a custom board link between the two packages?
 6. Worker floating point: soft-float only, or an offload path to the lane
    controller's FPU?
+8. ~~Is a unit's HBM partition exactly 256 MB?~~ Decided: no -- 255 MB, so that
+   the clusters' 256 MB shared area fits in the same 64 GB (5.3).
 
 ## 11. Build plan
 
@@ -493,8 +497,10 @@ simulation.
 Next:
 
 1. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
-2. **How the shared area and the partitions share HBM** on the full die, where
-   256 partitions of 256 MB are the whole 64 GB (docs/die.md).
+2. ~~How the shared area and the partitions share HBM.~~ Decided: the bottom
+   `HBM_SHARED_MB` (256 MB) is the clusters' shared area and the rest is divided
+   equally between the units, 255 MB each on the die, enforced by the width of
+   each unit's window (5.3, docs/die.md).
 3. **The whole-die Linux boot**, which needs either patience or a faster model
    than Verilator's for the units that are held in reset.
 
