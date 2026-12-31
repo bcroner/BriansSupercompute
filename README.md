@@ -458,8 +458,10 @@ activity.
    mega-lane caches over 4 HBM stacks, the host and die-controller clusters on the
    mesh edge, and per-unit control windows. `make die-getfactors`: the host loads 4
    units (2 mega-lanes) and the instance, the die controllers hand out partitions,
-   the units read the instance through their mega-lane caches and 128 workers find
-   and return a witness that the host checks. `make mesh-test`: random traffic
+   the units read the instance through their mega-lane caches and 128 workers run
+   the getfactors solver on their partitions and return a witness that the host
+   checks. `make die-gals`: the same with every second unit at half the reference
+   clock. `make mesh-test`: random traffic
    against a golden memory. `make die-full`: the full 256-unit die (69,909 cores)
    verilates clean with `-Wall`.
 

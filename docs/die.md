@@ -172,23 +172,43 @@ is software on the die.
    ends the run through `tohost`. The testbench checks the witness against the
    instance again.
 
-Result (4 units, 2 mega-lanes, 128 workers, 14 variables, 64 clauses with a
-planted witness in the last unit's partition; 14 assignments satisfy it):
+Result (4 units, 2 mega-lanes, 128 workers, 9 variables, 12 clauses with a
+planted witness in the last unit's partition; 92 of the 512 assignments satisfy
+it, so every unit finds one):
 
 ```
 host: die of 4 units (2 mega-lanes of 2), 128 workers, 3 die controllers
-host: instance in HBM: 14 variables, 64 clauses, 2^7 partitions
+host: instance in HBM: 9 variables, 12 clauses, 2^7 partitions
 host: unit programs loaded (broadcast)
-host: 2 of 4 units found a satisfying assignment
-host: witness=0x0000000000003e91 satisfies all clauses
+host: 4 of 4 units found a satisfying assignment
+host: witness=0x00000000000007d0 satisfies all clauses
 host: DIE-GETFACTORS PASS
-tb: 4 units, 313420 cycles (units ran 12859-300455); mega-lane hits 814 misses 14 write-backs 4; HBM reads 8091 writes 81
+tb: 4 units, 785434 cycles (units ran 29689-782430); mega-lane hits 217 misses 316 write-backs 8; HBM reads 21271 writes 34
 tb: PASS
 ```
 
-(about 10 minutes to build and run on 2 cores). The checks were confirmed to
-fail when broken: with lane controllers checksumming one word too few, every
-unit reports code 1 and the host fails the run.
+(about 25 minutes to build and run on 2 cores; `make sat3-iss` covers the same
+128 partitions on the worker reference model in seconds, which is the quicker
+way to try an instance.) The instance is small because the solver costs far
+more per worker than the sweep it replaced -- about 150,000 instructions for the
+worst partition here, against 4.3 million at 14 variables and 64 clauses; the
+sizes are still `NVARS` and `NCLAUSES`.
+
+The checks were confirmed to fail when broken: with lane controllers
+checksumming one word too few, every unit reports code 1 and the host fails the
+run; and the first version of the crossing at the unit boundary, which could
+hand a unit the answer to its previous access, failed the same way.
+
+With the units on different clocks (`make die-gals`, every second unit at half
+the reference) the same run passes in 3,040,835 cycles:
+
+```
+host: odd units clocked at the reference / 2
+host: 4 of 4 units found a satisfying assignment
+host: witness=0x00000000000007d0 satisfies all clauses
+tb: 4 units, 3040835 cycles (units ran 30038-3037838); ... HBM reads 82241 writes 34
+tb: PASS
+```
 
 ## The mesh alone (`make mesh-test`)
 

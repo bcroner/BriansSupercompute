@@ -109,7 +109,7 @@ static inline int sat3_satisfies(const sat3_clause_t *cl, sat3_u32 k, sat3_u64 z
 
 /* two_sat(): is the 2SAT instance implied by is_f/is_t satisfiable?
    `enc` is scratch of SAT3_MAX_VARS bytes. */
-static int sat3_two_sat(const sat3_clause_t *cl, sat3_u32 k, sat3_u32 n,
+static inline int sat3_two_sat(const sat3_clause_t *cl, sat3_u32 k, sat3_u32 n,
                         sat3_u64 is_f, sat3_u64 is_t, sat3_u8 *enc)
 {
     sat3_u64 used = 0;
@@ -192,7 +192,7 @@ static int sat3_two_sat(const sat3_clause_t *cl, sat3_u32 k, sat3_u32 n,
 
 /* The clauses with two FALSE constants force their remaining literal
    (SATSolver_isSat's always_f / always_t). */
-static void sat3_always(const sat3_clause_t *cl, sat3_u32 k, sat3_u64 *always_f, sat3_u64 *always_t)
+static inline void sat3_always(const sat3_clause_t *cl, sat3_u32 k, sat3_u64 *always_f, sat3_u64 *always_t)
 {
     *always_f = 0;
     *always_t = 0;
@@ -209,7 +209,7 @@ static void sat3_always(const sat3_clause_t *cl, sat3_u32 k, sat3_u64 *always_f,
 }
 
 /* The partition's starting Z (SATSolver_create_boundary with begin = true). */
-static sat3_u64 sat3_boundary(sat3_u32 n, sat3_u32 chops, sat3_u64 part, sat3_u64 leading_trues)
+static inline sat3_u64 sat3_boundary(sat3_u32 n, sat3_u32 chops, sat3_u64 part, sat3_u64 leading_trues)
 {
     sat3_u64 z = 0;
     for (sat3_u64 i = 0; i < leading_trues; i++) z |= SAT3_BIT(n - 1 - i);
@@ -224,7 +224,7 @@ static sat3_u64 sat3_boundary(sat3_u32 n, sat3_u32 chops, sat3_u64 part, sat3_u6
    this partition contains a satisfying assignment; 0 if it does not, or -1 if
    *abort became non-zero first (another worker found one: README 7.4). `enc`
    is scratch of SAT3_MAX_VARS bytes; `abort` may be null. */
-static int sat3_solve_partition(const sat3_clause_t *cl, const sat3_header_t *h, sat3_u64 part,
+static inline int sat3_solve_partition(const sat3_clause_t *cl, const sat3_header_t *h, sat3_u64 part,
                                 sat3_u64 *out, sat3_u8 *enc, const volatile sat3_u64 *abort,
                                 void (*abort_poll)(const volatile sat3_u64 *))
 {
