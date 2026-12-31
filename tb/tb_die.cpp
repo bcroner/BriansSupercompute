@@ -27,16 +27,43 @@ int main(int argc, char** argv) {
     std::string dir = "build/die";
     uint64_t maxcycles = 20000000;
     bool verbose = false;
+    // Linux on the clusters (make die-linux): raw images FILE@ADDR loaded into a
+    // cluster's RAM in place of its bare-metal ELF, and the tohost word its
+    // user space writes (sw/die/linux/dl.h)
+    std::vector<std::pair<std::string, uint64_t>> host_bins, dctrl_bins;
+    uint64_t tohost_arg = 0;
+    auto bin_arg = [](const char* a) {
+        std::string s(a);
+        size_t at = s.rfind('@');
+        return std::make_pair(s.substr(0, at), (uint64_t)strtoull(s.c_str() + at + 1, nullptr, 0));
+    };
     for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "+host_bin=", 10)) host_bins.push_back(bin_arg(argv[i] + 10));
+        if (!strncmp(argv[i], "+dctrl_bin=", 11)) dctrl_bins.push_back(bin_arg(argv[i] + 11));
+        if (!strncmp(argv[i], "+tohost=", 8)) tohost_arg = strtoull(argv[i] + 8, nullptr, 0);
         if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
     }
     elf::Image host, dctrl;
-    if (!elf::load(dir + "/host.elf", host) || !elf::load(dir + "/dctrl.elf", dctrl)) {
+    auto from_bins = [](const std::vector<std::pair<std::string, uint64_t>>& bins, elf::Image& img) {
+        for (auto& b : bins) {
+            std::ifstream f(b.first, std::ios::binary);
+            if (!f) { std::fprintf(stderr, "cannot read %s\n", b.first.c_str()); return false; }
+            elf::Image::Seg sg;
+            sg.addr  = b.second;
+            sg.bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            img.segs.push_back(sg);
+        }
+        return true;
+    };
+    bool hok = host_bins.empty() ? elf::load(dir + "/host.elf", host) : from_bins(host_bins, host);
+    bool dok = dctrl_bins.empty() ? elf::load(dir + "/dctrl.elf", dctrl) : from_bins(dctrl_bins, dctrl);
+    if (!hok || !dok) {
         std::fprintf(stderr, "missing %s/host.elf or dctrl.elf (make -C sw/die)\n", dir.c_str());
         return 1;
     }
+    if (tohost_arg) host.tohost = tohost_arg;
 
     auto* t = new Vbrians_supercompute_die;
     uint64_t cyc = 0;
@@ -49,6 +76,7 @@ int main(int argc, char** argv) {
             for (size_t o = 0; o < s.bytes.size(); o += 8) {
                 uint64_t w = 0;
                 std::memcpy(&w, &s.bytes[o], std::min<size_t>(8, s.bytes.size() - o));
+                if (w == 0) continue;           // cluster RAM starts zeroed
                 t->load_addr_i = s.addr + o;
                 t->load_data_i = w;
                 t->host_load_en_i = is_host; t->dctrl_load_en_i = !is_host;
@@ -133,8 +161,13 @@ int main(int argc, char** argv) {
     if (held_n)
         std::printf("tb: %d of %d units held in reset once the witness was in (host reported %d)\n",
                     held_n, NUM_UNITS, host_held);
+    // every unit that ran tried its neighbour's partition once each way through
+    // the shared window (sw/die/unit_ctrl.S), and the die refused both
+    const uint64_t denied_want = 2ULL * (uint64_t)(NUM_UNITS - held_n);
+    std::printf("tb: partition accesses refused %llu (want %llu)\n",
+                (unsigned long long)t->part_denied_o, (unsigned long long)denied_want);
     bool ok = exited && exitv == 1 && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
-              held_ok && held_n == host_held;
+              held_ok && held_n == host_held && t->part_denied_o == denied_want;
     if (!ok)
         std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx held=0x%llx "
                     "(%d, host says %d)\n", exited, (unsigned long long)exitv, witness_ok,

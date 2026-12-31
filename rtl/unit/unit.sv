@@ -7,7 +7,8 @@
 //     are at 0x2000_0000 + (k << 20) (4 KB used); its workers' hart ids are
 //     NL + 1 + 16k + w.
 //   * Unit RAM, 8 MB at 0x8000_0000, and the unit's HBM partition at
-//     0x1_0000_0000 (256 MB on the die), both behavioral here and treated
+//     0x1_0000_0000 (128 MB on the die; the die maps it into its own HBM map
+//     through the pp_* port, docs/die.md), both behavioral here and treated
 //     alike: cached by the L1Ds, page tables may live in either, lanes cache
 //     both. The controllers use it
 //     through one round-robin bus (one transaction per cycle; every store is
@@ -18,6 +19,10 @@
 //     lanes wrote back. Lane caches are not snooped: software cleans or
 //     invalidates them through the lane's CMD register (spec 4.4).
 //   * CLINT at 0x0200_0000 for the controllers; mtime also feeds every lane.
+//     With MTIME_EXT (the die sets it) mtime is the die's shared timebase on
+//     mtime_i, counted on the die reference rather than this unit's core clock,
+//     so all 256 units and the host agree on time (spec 5.5); writes to mtime
+//     are then ignored.
 //   * PLIC at 0x0C00_0000: source 1 the UART, source 2 + k lane k's doorbell.
 //   * 16550 UART at 0x1000_0000 (the host console in simulation), a test
 //     finisher at 0x0010_0000 and an optional tohost word, as in BriansRISCV.
@@ -50,10 +55,14 @@ module unit
     parameter logic [63:0] HBM_BYTES = 64'h1000_0000,   // 256 MB
 `endif
     parameter logic [63:0] EXT_BASE  = 64'h40_0000_0000,
-    parameter logic [63:0] EXT_BYTES = 64'h40_0000_0000
+    parameter logic [63:0] EXT_BYTES = 64'h40_0000_0000,
+    parameter bit          MTIME_EXT = 1'b0            // take mtime from the die reference (spec 5.5)
 )(
     input  logic                    clk,
     input  logic                    rst_n,
+    // the die's shared timebase, counted on the die reference, not this unit's
+    // core clock, so every unit and the host agree on time (spec 5.5)
+    input  logic [63:0]             mtime_i,
     // preload (testbench), before reset is released
     input  logic                    load_en_i,
     input  logic [63:0]             load_addr_i,
@@ -85,7 +94,19 @@ module unit
     output logic [63:0]             ext_wdata_o,
     output logic [7:0]              ext_wmask_o,
     input  logic                    ext_ready_i,
-    input  logic [63:0]             ext_rdata_i
+    input  logic [63:0]             ext_rdata_i,
+    // the HBM partition seen from the die (docs/die.md): the host and die
+    // controllers read and write it at its place in the die's HBM map. One
+    // doubleword at a time, byte offset into the partition; held until
+    // pp_ready_o. Works whether or not the unit is held in reset; a write is
+    // broadcast to the L1Ds like a store, so a running unit sees it.
+    input  logic                    pp_req_i,
+    input  logic                    pp_we_i,
+    input  logic [63:0]             pp_addr_i,
+    input  logic [63:0]             pp_wdata_i,
+    input  logic [7:0]              pp_wmask_i,
+    output logic                    pp_ready_o,
+    output logic [63:0]             pp_rdata_o
 );
 `ifdef UNIT_HIER_BLOCK
     /*verilator hier_block*/        // make die-full: the unit is verilated once, not 256 times
@@ -151,13 +172,17 @@ module unit
     logic [7:0]           snoop_wmask;
     logic [NUM_CORES-1:0] msip;
     logic [63:0]          mtimecmp [NUM_CORES];
-    logic [63:0]          mtime;
+    logic [63:0]          mtime;                    // this unit's own counter, used when MTIME_EXT is 0
+    logic [63:0]          mtime_eff;
+    assign mtime_eff = MTIME_EXT ? mtime_i : mtime;
     logic [NUM_CORES-1:0] meip, seip;
     logic                 uart_irq;
     logic [63:0]          uart_rdata, plic_rdata;
     logic [CB-1:0]        rr, g;                    // bus round robin, granted tile
     logic                 any;                      // a tile is granted
     logic [63:0]          ga;                       // its address
+    logic [63:0]          pp_a;                     // the partition port's unit address
+    logic                 pp_in, pp_busy, pp_wr;
 
     genvar gt;
     generate
@@ -191,10 +216,10 @@ module unit
                 .snoop_wdata_i (snoop_wdata),
                 .snoop_wmask_i (snoop_wmask),
                 .irq_msip_i    (msip[gt]),
-                .irq_mtip_i    (mtime >= mtimecmp[gt]),
+                .irq_mtip_i    (mtime_eff >= mtimecmp[gt]),
                 .irq_meip_i    (meip[gt]),
                 .irq_seip_i    (seip[gt]),
-                .mtime_i       (mtime),
+                .mtime_i       (mtime_eff),
                 .core_stall_o  (core_stall_o[gt]),
                 .commit_valid_o(commit_valid_o[gt]),
                 .minstret_o    (minstret_o[gt])
@@ -235,7 +260,7 @@ module unit
             logic [15:0] sleep, rv;
             lane #(.NW(16), .HART_BASE(64'(NL) + 64'd1 + 64'(16 * gl)), .RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES),
                    .HBM_BASE(HBM_BASE), .HBM_BYTES(HBM_BYTES)) u_lane (
-                .clk(clk), .rst_n(rst_n), .mtime_i(mtime),
+                .clk(clk), .rst_n(rst_n), .mtime_i(mtime_eff),
                 .mem_req_o(l_req[gl]), .mem_we_o(l_we[gl]), .mem_addr_o(l_addr[gl]),
                 .mem_wdata_o(l_wdata[gl]), .mem_wmask_o(l_wmask[gl]),
                 .mem_ready_i(l_ready[gl]), .mem_rdata_i(l_rline), .mem_err_i(l_err[gl]),
@@ -420,7 +445,7 @@ module unit
                 for (int h = 0; h < NUM_CORES; h++)
                     if (64'(h) / 64'd2 == (off >> 3)) r[(h % 2) * 32] = msip[h];
             end else if (off == 64'hBFF8) begin
-                r = mtime;
+                r = mtime_eff;
             end else if (off < 64'hBFF8) begin
                 for (int h = 0; h < NUM_CORES; h++)
                     if (64'(h) == ((off - 64'h4000) >> 3)) r = mtimecmp[h];
@@ -537,6 +562,12 @@ module unit
             snoop_addr  = lw_a;
             snoop_wdata = lw_d;
             snoop_wmask = lw_m;
+        end else if (pp_wr) begin
+            // the die writes the partition: every L1D sees it like a store
+            snoop_valid = 1'b1;
+            snoop_addr  = pp_a;
+            snoop_wdata = pp_wdata_i;
+            snoop_wmask = pp_wmask_i;
         end else begin
             snoop_valid = any && (t_we[g] || amo_wr) && in_ram(ga);
             snoop_addr  = ga;
@@ -544,6 +575,17 @@ module unit
             snoop_wmask = t_wmask[g];
         end
     end
+
+    // ---------------- the partition port (from the die) ----------------
+    // It waits for a cycle in which nothing else writes unit memory, then
+    // reads or writes one doubleword. Past the partition's end: reads 0,
+    // writes nothing.
+    assign pp_a       = {HBM_BASE + {pp_addr_i[63:3], 3'd0}};
+    assign pp_in      = pp_addr_i < HBM_BYTES;
+    assign pp_busy    = load_en_i || lw_v || (any && (t_we[g] || amo_wr) && in_ram(ga));
+    assign pp_ready_o = pp_req_i && !pp_busy;
+    assign pp_wr      = pp_ready_o && pp_we_i && pp_in;
+    assign pp_rdata_o = pp_in ? mem[widx(pp_a)] : 64'd0;
 
     // ---------------- writes, devices, timer ----------------
     always_ff @(posedge clk or negedge rst_n) begin
@@ -566,6 +608,9 @@ module unit
             if (lw_v)
                 for (int h = 0; h < NUM_CORES; h++)
                     if (resv_line[h] == lw_a[63:6]) resv_valid[h] <= 1'b0;
+            if (pp_wr)
+                for (int h = 0; h < NUM_CORES; h++)
+                    if (resv_line[h] == pp_a[63:6]) resv_valid[h] <= 1'b0;
             if (any && t_amo[g]) begin
                 if (t_amo_f5[g] == AMO_LR) begin
                     resv_valid[g] <= in_ram(ga);
@@ -615,6 +660,7 @@ module unit
     wire [MB-1:0] wr_idx = widx(ga);
     wire [MB-1:0] ld_idx = widx(load_addr_i);
     wire [MB-1:0] lw_idx = widx(lw_a);
+    wire [MB-1:0] pp_idx = widx(pp_a);
     always_ff @(posedge clk) begin
         if (load_en_i) begin
             if (in_ram(load_addr_i)) mem[ld_idx] <= load_data_i;
@@ -624,6 +670,9 @@ module unit
         end else if (any && (t_we[g] || amo_wr) && in_ram(ga)) begin
             for (int b = 0; b < 8; b++)
                 if (t_wmask[g][b]) mem[wr_idx][b*8 +: 8] <= (t_amo[g] ? amo_wd[b*8 +: 8] : t_wdata[g][b*8 +: 8]);
+        end else if (pp_wr) begin
+            for (int b = 0; b < 8; b++)
+                if (pp_wmask_i[b]) mem[pp_idx][b*8 +: 8] <= pp_wdata_i[b*8 +: 8];
         end
     end
 

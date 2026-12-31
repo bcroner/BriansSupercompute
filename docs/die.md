@@ -13,6 +13,8 @@ the full 256-unit die is verilated by parameter (`make die-full`).
 | HBM | `rtl/die/hbm3.sv` | 4 stacks, 64 GB | 4 stacks, low 16 MB backed |
 | host cluster | `rtl/die/die_cluster.sv` | 4 harts | 1 hart |
 | die controllers | `rtl/die/die_cluster.sv` | 17 harts (16 mega-lanes + 1) | 3 harts (2 + 1) |
+| per-unit clocks | `rtl/die/unit_clock.sv`, `rtl/die/unit_port_cdc.sv` | one domain per unit | the same |
+| link to BriansArch | `rtl/die/pcie_link.sv` | PCIe Gen6 x16 root complex (vendor IP) | registers, DMA, link latency, endpoint model |
 
 ## Mega-lanes and HBM
 
@@ -51,22 +53,27 @@ the unit's own map, docs/unit.md):
 
 | address | what |
 |---|---|
-| `0x40_0000_0000 + a` | die HBM byte `a`, through the row's mega-lane cache |
+| `0x40_0000_0000 + a` | die HBM byte `a` for `a < PART_BASE` (the shared part), through the row's mega-lane cache; above it the access is refused (reads 0, writes nothing, counted) |
 | `0x7F_0000_0000` | `MBOX_IN` (read): the word the clusters left for this unit |
 | `+ 0x08` | `MBOX_OUT`: a word for the clusters |
 | `+ 0x10` | `ML_CLEAN` (write an HBM offset): write that line back to HBM |
 | `+ 0x18` | `ML_FLUSH` (write an HBM offset): write it back and drop it |
 | `+ 0x20`, `+ 0x28`, `+ 0x30` | `UNIT_ID`, `NUM_UNITS`, `ROW_UNITS` (read only) |
+| `+ 0x38`, `+ 0x40` | `PART_BASE`, `PART_BYTES` (read only) |
+
+A unit's own HBM partition is at `0x1_0000_0000` in its map (docs/unit.md),
+not here.
 
 From the **host and die-controller clusters** (their RAM is at `0x8000_0000`,
 CLINT, UART and finisher as in a unit):
 
 | address | what |
 |---|---|
-| `0x40_0000_0000 + a` | die HBM byte `a`, straight to HBM |
+| `0x2000_0000` | the PCIe root complex's registers (host cluster only), below |
+| `0x40_0000_0000 + a` | die HBM byte `a`, straight to HBM; from `PART_BASE` up, the units' partitions (below) |
 | `0x100_0000_0000 + (u << 32)` | unit `u`'s control window, below |
 | `0x200_0000_0000` | the same registers in every unit at once (writes only) |
-| `0x300_0000_0000` | die information: `NUM_UNITS`, `ROW_UNITS`, `UNIT_LANES`, `HOST_HARTS`, `DCTRL_HARTS` at 0x00-0x20 |
+| `0x300_0000_0000` | die information: `NUM_UNITS`, `ROW_UNITS`, `UNIT_LANES`, `HOST_HARTS`, `DCTRL_HARTS`, `PART_BASE`, `PART_BYTES` at 0x00-0x30 |
 
 Unit control window:
 
@@ -79,6 +86,91 @@ Unit control window:
 | `0x20` | `MBOX_FROM`: the unit's `MBOX_OUT` (read only) |
 | `0x28` | `STATUS`: bit 0 running, bit 1 exited (the unit wrote its finisher) |
 | `0x30` | `EXIT_VAL`: the finisher's code |
+| `0x38` | `CLKDIV`: bits 7:0 the divisor (the unit runs at the reference / (d + 1)), bit 8 gate; the divisor is taken only while the unit is held in reset, the gate any time. Every unit starts gated |
+
+## HBM partitions (spec 5.3)
+
+HBM from `PART_BASE` (32 GB) up is the units' private partitions: unit `u`'s is
+HBM bytes `[PART_BASE + u * PART_BYTES, + PART_BYTES)`, 128 MB on the die (so
+the 256 partitions fill the upper 32 GB, and the lower 32 GB is the shared part
+the mega-lane caches serve). In the unit's own map it is `0x1_0000_0000`, where
+its Linux uses it as memory and its lanes cache it (docs/unit.md).
+
+* **Enforced in hardware.** A unit's die port reaches only HBM below
+  `PART_BASE`; an access above it (or an `ML_CLEAN`/`ML_FLUSH` of such an
+  offset) is answered by the unit's own registers instead, reading 0 and
+  writing nothing, and the die counts it (`part_denied_o`). So no unit can read
+  or write another's partition.
+* **The clusters see every partition at its place in the HBM window.** A host
+  or die-controller access there goes to that unit's partition port (one
+  doubleword at a time, through `unit_port_cdc` with its sides swapped, into the
+  unit's clock), not through the mesh. That works with the unit running or held
+  in reset; a write is broadcast to the unit's L1Ds like a store. This is how
+  the host loads a unit's kernel and data into its partition and reads results
+  back (spec 7.5). A unit whose clock is gated does not answer until ungated.
+* **The unit's own path to it is not over the mega-lane.** It stays the unit's
+  dedicated port to its partition: the controllers fetch instructions straight
+  from unit memory (they have no instruction cache; rtl/controller/VENDOR.md),
+  and Linux on the unit runs code from the partition, so it cannot sit behind
+  the one-doubleword die port. Carrying it over the mega-lane needs an L1I on the
+  controllers first.
+
+In simulation `UNIT_HBM_MB` is 1, so the partitions are 1 MB each from 32 GB.
+
+## Per-unit clocks (spec 5.5)
+
+Every unit is its own clock domain. `rtl/die/unit_clock.sv` stands for the
+per-unit PLL, its clock mux and its gate cell: a unit runs at the die reference
+divided by `CLKDIV + 1`, or at the reference itself when `CLKDIV` is 0. The
+divisor is only taken while the unit is held in reset, so the source changes at
+reset release, and the select is latched on the low phase of the reference.
+Bit 8 gates the unit's clock at any time, which freezes the unit and starts it
+again cleanly. Every unit comes out of power-on reset gated (README 7.3: idle
+is cheap); the host starts the clocks of the units it uses. A unit held in
+reset and not gated is clocked by the reference, so the clusters load its RAM
+at full rate whatever divisor is set.
+
+`rtl/die/unit_port_cdc.sv` is the crossing between a unit and the mesh: the die
+port carries one transaction at a time, so it is a four-phase request /
+acknowledge handshake through two flops each way, the payload crossing as
+stable data qualified by the handshake, about four unit clocks plus four die
+clocks per access on top of the mesh and HBM. Several outstanding transactions
+would need a real FIFO, as the spec says. The same module, sides swapped,
+carries the clusters' partition accesses into the unit.
+
+`mtime` is the die's timebase (`die_mtime`), counted on the reference and fed to
+every unit (`MTIME_EXT`), so the units and the clusters agree on time whatever
+their core clocks are; writes to `mtime` inside a unit are ignored.
+
+`make cdc-test` tests the crossing alone at four clock ratios against a model;
+`make die-gals` runs the whole end-to-end job with every second unit at half the
+reference (`CLKDIV_ODD`, set by the host before it releases the units).
+
+## The link to the BriansArch package (spec section 9)
+
+`rtl/die/pcie_link.sv` holds the root complex's registers, in the host cluster's
+map at `0x2000_0000` (the host cluster only), a model of the link as a
+per-doubleword latency, and a model of the endpoint (memory and a mailbox that
+answers with the word plus one):
+
+| offset | register |
+|---|---|
+| `0x00` | `CTRL`: bit 0 link enable, bit 1 endpoint reset |
+| `0x08` | `STATUS`: bit 0 link up, bit 1 DMA busy, bit 2 DMA done (write 1 to clear), bits 15:8 lanes, bits 23:16 generation |
+| `0x10` | `MBOX_OUT`: a word for the endpoint |
+| `0x18` | `MBOX_IN`: the word the endpoint left (read only) |
+| `0x20` | `WIN_ADDR`: endpoint byte address for `WIN_DATA` |
+| `0x28` | `WIN_DATA`: one doubleword of endpoint memory through the link; `WIN_ADDR` advances by 8 |
+| `0x30`, `0x38`, `0x40` | `DMA_EP`, `DMA_HBM`, `DMA_LEN` |
+| `0x48` | `DMA_GO`: write 1 endpoint -> HBM, 2 HBM -> endpoint |
+
+The DMA engine has an edge port of the mesh of its own (the third, beside the
+two clusters), so its traffic reaches HBM the way the clusters' does.
+`make pcie-test` tests it alone (training, the mailbox, the window, DMA both
+ways, no DMA while the link is down); the host brings the link up and checks
+it at the end of every die run. In silicon the controller and PHY are vendor
+IP and the endpoint is the other package, which has no endpoint yet (README
+section 9).
 
 The die port is uncached and one doubleword per access, one access at a time
 per unit or cluster. The controller waiting for it holds its bus grant; the
@@ -93,7 +185,9 @@ The testbench only preloads the host's and die controllers' programs
 is software on the die.
 
 1. **Host** reads the die's shape, writes the 3SAT instance into HBM with the
-   partition count for this many workers (`2^chops >= workers`), and loads every
+   partition count for this many workers (`2^chops >= workers`), starts the
+   units' clocks (with `CLKDIV_ODD`, every second unit at a lower one), leaves a
+   token in every unit's HBM partition, and loads every
    unit's RAM in one pass through the broadcast window: the unit controller
    program (`sw/die/unit_ctrl.S`) at `0x8000_0000` and the getfactors worker
    (`sw/unit/getfactors/worker_sat3.c`) at `0x8002_0000`. Then it sets `GO` in
@@ -116,11 +210,16 @@ is software on the die.
    port while the lanes run; the unit controller checks them against its copy
    (and fails the unit on a mismatch). It writes its result to its slot in HBM,
    flushes that line out of the mega-lane cache, posts it in `MBOX_OUT` and
-   writes its finisher.
+   answers the host's token through its own partition (`0x1_0000_0000`),
+   leaves its result there too, tries its neighbour's partition through the
+   shared window both ways (the die refuses both), and writes its finisher.
 4. **Host** waits for `DONE`, checks the witness against every clause itself,
    checks the slot in HBM (so the flushes arrived) and exit code of every unit
-   that was not stopped early, reports what the stop flags did, and ends the run
-   through `tohost`. The testbench checks the witness against the instance again.
+   that was not stopped early, reports what the stop flags did, reads every
+   unit's partition back at its place in HBM, brings up the link to BriansArch
+   and checks it, and ends the run through `tohost`. The testbench checks the
+   witness against the instance again, and that the die refused exactly two
+   partition accesses per unit that ran.
 
 Result (4 units, 2 mega-lanes, 128 workers, 14 variables, 64 clauses with a
 planted witness in the last unit's partition):
@@ -131,15 +230,22 @@ host: instance in HBM: 14 variables, 64 clauses, 2^7 partitions
 host: unit programs loaded (broadcast)
 host: 1 of 4 units found a satisfying assignment, 1 held in reset once the witness was in
 host: stop flags raised 1, workers that gave their partition up 1
-host:   unit 3: stop flag at its cycle 293050, 1 of its workers gave up
+host:   unit 3: stop flag at its cycle 295166, 1 of its workers gave up
+host: partitions: 3 units answered through their own, 0 problems
 host: witness=0x0000000000003e91 satisfies all clauses
+host: link to BriansArch up, gen 6 x16
+host: link: mailbox, window, 256 bytes of DMA each way: 0 problems
 host: DIE-GETFACTORS PASS
-tb: 4 units, 361889 cycles (units ran 18698-361889); mega-lane hits 817 misses 16 write-backs 6; HBM reads 9426 writes 88
+tb: 4 units, 372805 cycles (units ran 18862-372805); mega-lane hits 817 misses 16 write-backs 6; HBM reads 9579 writes 184
 tb: 1 of 4 units held in reset once the witness was in (host reported 1)
+tb: partition accesses refused 6 (want 6)
 tb: PASS
 ```
 
-(about 10 minutes to build and run on 2 cores; the solver core costs about a
+`make die-gals` (odd units at half the reference): the same witness, 1,360,290
+cycles, PASS.
+
+(about 12 minutes to build and run on 2 cores; the solver core costs about a
 quarter more cycles than the sweep it replaced at this partition size, and far
 less above a few thousand assignments per partition, see
 [docs/worker-sat3.md](worker-sat3.md)). The checks were confirmed to
@@ -170,14 +276,86 @@ down part way through it); run it locally or from the Actions tab
 (`.github/workflows/die-full.yml`). `die-lint` lints the die at the simulated shape and the mesh at 256
 units.
 
+## Linux on the host and die controllers (`make die-linux`)
+
+Both edge clusters boot Linux 6.12 under OpenSBI 1.6 from their own RAM (32 MB
+each in simulation), and the job of the run above is driven from their user
+space: `/init` on the host is `sw/die/host.c` and on the die controllers
+`sw/die/dctrl.c`, the same sources as the bare-metal programs, built with
+`DIE_LINUX` (`sw/die/linux/dl.h`). They are freestanding (raw system calls, no
+libc), so each is the whole of its cluster's initramfs, and they reach the die
+through `/dev/mem`: HBM, the units' partitions and control windows, the die
+information block and, on the host, the PCIe registers, each page mapped with
+`O_SYNC` when it is first used, and a fence around every device access. On the
+die controllers the coordinator forks a process per mega-lane and pins it to a
+die-controller CPU of its own (`sched_setaffinity`), sharing their state in an
+anonymous shared mapping, as the bare-metal hart `k + 1` runs mega-lane `k`.
+
+| piece | file |
+|---|---|
+| kernel (one for both clusters) | `sw/die/linux/build-kernel.sh`: the unit's configuration, no built-in initramfs, `/dev/mem` open |
+| device trees | `sw/die/linux/gen_dts.py`: the cluster's harts, its RAM, CLINT, a polled 16550 (the clusters have no PLIC), the initramfs, a reserved page for `tohost` |
+| firmware, initramfs | `sw/die/linux/build.sh`: an OpenSBI `fw_payload` per cluster with its device tree, and `/init` |
+| user space | `sw/die/linux/dl.h` with `sw/die/host.c`, `sw/die/dctrl.c` |
+
+Memory in each cluster: OpenSBI at `0x8000_0000` with the kernel at
+`0x8020_0000`, the initramfs at `0x8180_0000`, the device tree at
+`0x81F0_0000` and the `tohost` page at `0x81FF_F000`. The testbench loads those
+images (`+host_bin=`, `+dctrl_bin=`) and the host's `/init` ends the run through
+`tohost` after waiting for its console to drain (the polled UART leaves output
+in the tty layer otherwise).
+
+`make die-linux-kernel` builds the kernel (4 minutes on 2 cores); `make
+die-linux` builds the rest and runs it on a smaller die than the bare-metal run,
+2 units of 1 lane in 1 mega-lane, so the simulation keeps up with two kernels:
+about 30 million cycles, half an hour. The host and 3-hart die-controller
+kernels reach `/init` at 1.45 s of the 10 MHz timebase (14.5 million cycles),
+then the same steps as above follow from user space:
+
+```
+[    1.448549] Run /init as init process
+host: Linux user space on the host cluster
+host: die of 2 units (1 mega-lanes of 2), 32 workers, 3 die controllers
+host: instance in HBM: 14 variables, 64 clauses, 2^5 partitions
+host: unit programs loaded (broadcast)
+dctrl: dctrl: Linux user space on the die controllers, 1 mega-lanes
+dctrl: dctrl: done, witness 0x8000000000003e40
+host: 1 of 2 units found a satisfying assignment, 1 held in reset once the witness was in
+host: stop flags raised 1, workers that gave their partition up 0
+host:   unit 1: stop flag at its cycle 449712, 0 of its workers gave up
+host: partitions: 1 units answered through their own, 0 problems
+host: witness=0x0000000000003e40 satisfies all clauses
+host: link to BriansArch up, gen 6 x16
+host: link: mailbox, window, 256 bytes of DMA each way: 0 problems
+host: DIE-GETFACTORS PASS
+```
+
+Linux found a bug the bare-metal runs could not: an interrupt arriving while
+a controller waited for a die-port store made the core take the trap and then
+perform the store again, though the die had already done it. Under Linux a
+timer interrupt during a `LOAD_DATA` store advanced `LOAD_ADDR` twice, shifted
+the units' worker program by 8 bytes, and the units found no witness; whether
+it happened depended on where the timer fell, so one run passed and the next
+failed. The controller now lets an access already on the bus finish before it
+takes an interrupt (`rtl/controller/backend/rob_640.sv`,
+`rtl/controller/VENDOR.md`; the same change is due in BriansRISCV).
+
+Full log: [`logs/die-linux.log`](logs/die-linux.log). The spec asks for a full
+distribution on the host and StripperOS's micro profile on the die controllers;
+what boots here is the unit's slimmed kernel with the die program as `/init`,
+which is what fits a simulation.
+
 ## Not done here
 
-* The host and die controllers run bare metal; the spec's Linux on them (a
-  distro on the host, StripperOS micro on the die controllers) is not booted.
-* Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
-  Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* Per-unit clocks (spec 5.5): all units share one clock in simulation.
-* PCIe to the BriansArch package.
+* The units' own path to their HBM partition is not over the mega-lane: it
+  needs an instruction cache on the controllers first (see HBM partitions,
+  above).
+* The host's Linux reaches the units and the PCIe link through `/dev/mem` from
+  one program; the spec's kernel drivers (a `unit` driver bridging each unit's
+  console and network, a PCIe driver for the BriansArch package, 7.5) are not
+  written, and the cluster has no PLIC for their interrupts.
+* The link to BriansArch ends in a model of the endpoint: BriansArch has no PCIe
+  endpoint yet (README section 9).
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough

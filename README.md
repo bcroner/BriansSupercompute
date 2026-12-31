@@ -6,7 +6,9 @@ Status: **RTL in simulation, all five build-plan steps done** (section 11): work
 lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
 3SAT run from the host through the die controllers to the workers
 ([`docs/die.md`](docs/die.md)), the workers running the getfactors solver core
-itself ([`docs/worker-sat3.md`](docs/worker-sat3.md)). Every size, area and power figure here is still
+itself ([`docs/worker-sat3.md`](docs/worker-sat3.md)), every unit on its own
+clock, hardware-enforced HBM partitions, the link to BriansArch, and Linux on
+the host and die controllers driving the run from user space. Every size, area and power figure here is still
 an estimate from structure, not from synthesis, and should be treated as good to
 about +-50% (logic) or +-20% (SRAM).
 
@@ -188,9 +190,13 @@ compute die. Each unit's 8 MB takes about 1.7 mm^2, about the same as a unit
 tile, so every unit's memory sits directly above it with short vertical links
 and no sharing.
 
-**Plus a private HBM partition:** HBM's 64 GB is split into 256 hardware-
-enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
-node (page cache, larger user data, worker datasets).
+**Plus a private HBM partition:** the upper 32 GB of HBM is split into 256
+hardware-enforced partitions of 128 MB; the lower 32 GB is shared, the part the
+mega-lane caches serve (the instance, clause tables, results). Unit Linux sees
+its partition as a second, slower memory node (page cache, larger user data,
+worker datasets). (An earlier draft had 256 MB partitions, which would have
+taken all 64 GB and left nothing shared; 128 MB is the largest power of two
+that leaves half for sharing.) As built: [`docs/die.md`](docs/die.md).
 
 The 4 MB on-die option was considered and not chosen.
 
@@ -212,7 +218,7 @@ boot one kernel image and one device tree.
 | `0x1000_0000` | 4 KB | host mailbox and virtual console |
 | `0x2000_0000 + (k << 20)` | 1 MB each | lane k: control registers, worker run/reset bits, pin map |
 | `0x8000_0000` | 8 MB | unit RAM (stacked SRAM) |
-| `0x1_0000_0000` | 256 MB | this unit's HBM partition |
+| `0x1_0000_0000` | 128 MB | this unit's HBM partition |
 
 Other units' RAM and the rest of HBM are not mapped; the only way out is the
 host mailbox and DMA set up by the host.
@@ -273,15 +279,16 @@ same 16 + 1 pattern used for lanes and units, one level up:
 |---|---|
 | `0x0200_0000` | CLINT |
 | `0x1000_0000` | UART (16550-compatible) |
-| `0x2000_0000` | PCIe controller registers (not built yet) |
+| `0x2000_0000` | PCIe root-complex registers (host cluster) |
 | `0x8000_0000` | the cluster's own RAM |
-| `0x40_0000_0000` | HBM, 64 GB, straight (no mega-lane cache) |
+| `0x40_0000_0000` | HBM, 64 GB, straight (no mega-lane cache); from 32 GB up the units' partitions |
 | `0x100_0000_0000 + (u << 32)` | unit u's control window: reset, RAM loading, mailbox, status |
 | `0x200_0000_0000` | the same, broadcast to every unit |
 | `0x300_0000_0000` | die information (unit, lane and hart counts) |
 
-Units reach HBM through their mega-lane cache at `0x40_0000_0000` and their
-mailbox at `0x7F_0000_0000`. As built, with every register:
+Units reach the shared 32 GB of HBM through their mega-lane cache at
+`0x40_0000_0000` (not the partitions: the die refuses those) and their mailbox
+at `0x7F_0000_0000`. As built, with every register:
 [`docs/die.md`](docs/die.md).
 
 ## 7. Software
@@ -368,6 +375,15 @@ Full distro on the 4 BriansRISCV cores. A `unit` driver loads each unit's
 kernel into its RAM, releases its reset, sets its clock, and bridges its
 console and network. A PCIe driver talks to the BriansArch package.
 
+As built ([`docs/die.md`](docs/die.md), `make die-linux`): the host and the die
+controllers each boot Linux 6.12 under OpenSBI from their own RAM, and the
+host's and die controllers' programs run as their `/init`, reaching units, HBM,
+partitions and the PCIe registers through `/dev/mem`: the host loads the units,
+sets their clocks and runs the whole getfactors job; the die controllers run a
+process per mega-lane, each on a CPU of its own. The kernel is the unit's
+slimmed one, not a distribution, and the `unit` and PCIe drivers are not
+written yet: user space does their work.
+
 ## 8. Estimates
 
 Rough transistor counts: worker 0.3-0.8 million (logic, including its
@@ -446,8 +462,21 @@ activity.
    search by `make worker-sat3`, and a witness stops the workers and units still
    searching.
 
-Next: Linux on the host and die controllers, the unit's private HBM partition
-over the mega-lane, per-unit clocks, and the PCIe link to BriansArch.
+   Per-unit clocks (5.5): a clock divider and gate per unit, the die's timebase
+   as every unit's `mtime`, a handshake at each unit's mesh boundary; every unit
+   starts gated and the host starts the ones it uses. `make cdc-test` tests the
+   crossing alone, `make die-gals` runs the job with every second unit at half
+   the clock. HBM partitions (5.3): the upper 32 GB, 128 MB per unit, refused
+   to every other unit by the die, visible to the host at their place in HBM.
+   The link to BriansArch (9): the root complex's registers, a DMA engine on the
+   mesh edge and a model of the endpoint (`make pcie-test`; the host checks it
+   in every die run). Linux on the host and die controllers (7.5,
+   `make die-linux`): both boot and run the job from user space.
+
+Next: an instruction cache on the controllers, so the units' HBM partitions can
+be carried over the mega-lane (docs/die.md); the host's `unit` and PCIe kernel
+drivers, with a PLIC on the clusters; a PCIe endpoint on BriansArch; synthesis
+for real area, power and timing figures.
 
 ## Sources
 

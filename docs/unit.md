@@ -12,11 +12,14 @@ the number of lanes `NL` (16 on the die; simulated at 2 and 4).
   `0x2000_0000 + (k << 20)`; its doorbells raise PLIC source `2 + k`; its
   workers' hart ids are `NL + 1 + 16k + w`.
 * **Unit memory**: the 8 MB unit RAM at `0x8000_0000` and the unit's HBM
-  partition at `0x1_0000_0000` (256 MB on the die, `UNIT_HBM_MB` in
+  partition at `0x1_0000_0000` (128 MB on the die, `UNIT_HBM_MB` in
   simulation, 64 by default). Both are behavioral here and treated alike: the
-  L1Ds cache both, page tables may live in either, lanes cache both. (This
-  partition is still modelled inside the unit; the die's shared HBM, through
-  the mega-lane cache, is on the unit's die port, below.) The
+  L1Ds cache both, page tables may live in either, lanes cache both. The
+  partition is the unit's dedicated port to its part of the die's HBM; the
+  die also reaches it from outside through the `pp_*` port, at its place in
+  the die's HBM map, and refuses the unit any other partition
+  ([`die.md`](die.md)). The die's shared HBM, through the mega-lane cache, is
+  on the unit's die port, below. The
   controllers share one round-robin bus (one access per cycle; stores
   broadcast to every L1D; atomics done in the bus). The lanes' refill ports
   read a whole line in `MEM_LAT` cycles; a lane's line write takes the bus for

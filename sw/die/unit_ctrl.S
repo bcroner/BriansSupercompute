@@ -8,7 +8,8 @@
 #      host put at 0x8002_0000, waits for every doorbell, cleans the lanes,
 #   4. picks a satisfying assignment from the workers' results, if any,
 #   5. writes it to its slot in HBM, flushes that line out of the mega-lane
-#      cache, puts it in MBOX_OUT and stops through the finisher.
+#      cache, answers the host through its HBM partition, puts it in MBOX_OUT
+#      and stops through the finisher.
 # The lane controllers (harts 1 .. NL), meanwhile, each read the instance from
 # HBM themselves (so NL + 1 controllers contend for the unit's die port while
 # the lanes run) and leave a checksum; hart 0 checks every one against its own
@@ -199,6 +200,30 @@ _start:
     sd    s8, 0(t1)
     sd    a2, 8(t1)
     sd    t0, 0x18(s11)            # ML_FLUSH
+    # this unit's HBM partition (spec 5.3): answer the host's token, leave the
+    # result, and try the neighbour's partition through the shared window,
+    # which the die refuses (the read gives 0, the write lands nowhere)
+    li    t3, 1
+    slli  t3, t3, 32               # 0x1_0000_0000
+    ld    t0, 0(t3)
+    addi  t0, t0, 1
+    sd    t0, 16(t3)
+    sd    a1, 8(t3)
+    ld    t0, 0x20(s11)            # UNIT_ID
+    addi  t0, t0, 1
+    ld    t1, 0x28(s11)            # NUM_UNITS
+    bltu  t0, t1, 31f
+    li    t0, 0
+31: ld    t1, 0x40(s11)            # PART_BYTES
+    mul   t0, t0, t1
+    ld    t1, 0x38(s11)            # PART_BASE
+    add   t0, t0, t1
+    add   t0, t0, s10              # the neighbour's partition, through the shared window
+    li    t1, 0xBAD
+    sd    t1, 40(t0)
+    ld    t1, 0(t0)
+    sd    t1, 24(t3)
+    fence rw, rw
     sd    a1, 0x08(s11)            # MBOX_OUT
     fence iorw, iorw
     li    t1, FINISHER

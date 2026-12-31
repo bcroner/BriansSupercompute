@@ -13,6 +13,10 @@
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
 #   make die-lint       the die RTL, -Wall
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
+#   make die-gals       the same with the units on different clocks (spec 5.5)
+#   make cdc-test       the unit-to-mesh clock-domain crossing on its own
+#   make pcie-test      the board link to the BriansArch package on its own
+#   make die-linux      Linux on the host and die-controller clusters, driving the same run
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
@@ -32,7 +36,7 @@ WORKER_SKIP   := rv64ui-p-ma_data rv64mi-p-breakpoint
 
 WORKER_RTL := rtl/worker/worker_pmp.sv rtl/worker/worker_muldiv.sv rtl/worker/worker_core.sv
 
-.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean
+.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean die-linux die-linux-run die-linux-kernel cdc-test pcie-test pcie-lint die-gals
 RANDOM_N ?= 20
 
 build/riscv-tests:
@@ -203,8 +207,9 @@ NVARS       ?= 14
 NCLAUSES    ?= 64
 PLANT       ?=
 LOW         ?=
-DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/brians_supercompute_die.sv
-DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
+DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS) \
+           -GHOST_RAM_BYTES=33554432 -GDCTRL_RAM_BYTES=33554432
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
 # Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
@@ -234,7 +239,7 @@ die-lint:
 die-full:
 	@rm -rf obj_die_full
 	@verilator --cc --hierarchical -Wall -Wno-fatal -Wno-UNOPTFLAT -Wno-DECLFILENAME --Mdir obj_die_full $(CTRL_VFLAGS) \
-	  +define+UNIT_HIER_BLOCK +define+UNIT_LANES=16 +define+DIE_UNITS=256 --top-module brians_supercompute_die $(DIE_RTL) > obj_die_full.log 2>&1 \
+	  +define+UNIT_HIER_BLOCK +define+UNIT_LANES=16 +define+DIE_UNITS=256 +define+DIE_UNIT_HBM_MB=128 --top-module brians_supercompute_die $(DIE_RTL) > obj_die_full.log 2>&1 \
 	  || { grep -m20 "%Error" obj_die_full.log; exit 1; }
 	@grep -E "^%(Warning|Error)" obj_die_full.log | grep -E "rtl/(die|mesh|unit|lane|worker)/" ; test $$? -eq 1
 	@echo "die-full: 256-unit die (65,536 workers, 4,352 unit controllers, 17 die controllers, 4 host harts) verilates clean"
@@ -262,3 +267,55 @@ $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 # End to end on the die (tb/tb_die.cpp): host -> die controllers -> units -> workers -> back
 die-getfactors: $(DSIM) die-sw
 	$(DSIM) +maxcycles=40000000
+
+# The same run with the units on different clocks (spec 5.5): every second unit
+# at the reference / (CLKDIV_ODD + 1), through its own clock domain and the
+# handshake at the mesh boundary (rtl/die/unit_clock.sv, unit_port_cdc.sv).
+CLKDIV_ODD ?= 1
+die-gals: $(DSIM)
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES) CLKDIV_ODD=$(CLKDIV_ODD)
+	$(DSIM) +maxcycles=80000000
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)
+
+# The crossing between a unit and the mesh, on its own (spec 5.5)
+CSIM := obj_cdc/Vunit_port_cdc
+$(CSIM): rtl/die/unit_port_cdc.sv tb/tb_cdc.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module unit_port_cdc --Mdir obj_cdc \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/unit_port_cdc.sv $(CURDIR)/tb/tb_cdc.cpp > obj_cdc.log 2>&1 || (tail -30 obj_cdc.log; false)
+
+cdc-test: $(CSIM)
+	$(CSIM) +ops=400 +seed=1
+	$(CSIM) +ops=400 +seed=7
+
+# The board link to the BriansArch package, on its own (docs/die.md)
+PSIM := obj_pcie/Vpcie_link
+$(PSIM): rtl/die/pcie_link.sv tb/tb_pcie.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module pcie_link --Mdir obj_pcie \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/pcie_link.sv $(CURDIR)/tb/tb_pcie.cpp > obj_pcie.log 2>&1 || (tail -30 obj_pcie.log; false)
+
+pcie-lint:
+	verilator --lint-only -Wall --top-module pcie_link rtl/die/pcie_link.sv
+
+pcie-test: $(PSIM)
+	$(PSIM)
+
+# Linux on the host and die-controller clusters (spec 6.1, 7.5; docs/die.md):
+# both boot Linux 6.12 under OpenSBI from their own 32 MB, and their /init is
+# the same host and die-controller program as the bare-metal run, as a Linux
+# user program reaching the die through /dev/mem. die-linux-kernel builds the
+# kernel once (about 20 minutes); die-linux builds the rest and runs it.
+DL := build/die-linux
+LINUX_CYCLES ?= 80000000
+die-linux-kernel:
+	sh sw/die/linux/build-kernel.sh $(DL)
+
+# A smaller die than die-getfactors (2 units of 1 lane, 1 mega-lane), so the
+# simulation keeps up with two Linux boots: 30 million cycles, about half an hour.
+die-linux:
+	$(MAKE) die-linux-run NUM_UNITS=2 ROW_UNITS=2 UNIT_LANES=1
+
+die-linux-run: $(DSIM) die-sw
+	sh sw/die/linux/build.sh $(HOST_HARTS) $(DCTRL_HARTS) $(DL)
+	$(DSIM) +maxcycles=$(LINUX_CYCLES) +tohost=0x81FFF000 +dir=$(DL) \
+	  +host_bin=$(DL)/host-fw_payload.bin@0x80000000 +host_bin=$(DL)/host-initramfs.cpio.gz@0x81800000 \
+	  +dctrl_bin=$(DL)/dctrl-fw_payload.bin@0x80000000 +dctrl_bin=$(DL)/dctrl-initramfs.cpio.gz@0x81800000

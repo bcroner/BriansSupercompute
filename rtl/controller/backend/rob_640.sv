@@ -315,6 +315,7 @@ module rob_640
     logic [XLEN-1:0] cm_value [DECODE_WIDTH];   // rd value per retired slot (trace)
 
     // ---------------- data-port request (depends only on the head entry) ----------------
+    logic        hd_issued;    // the head's access was requested last cycle and is not answered yet
     logic        irq_take;
     logic [63:0] irq_code;
 
@@ -395,7 +396,12 @@ module rob_640
             else if (s_en[9])  irq_code = 64'd9;
             else if (s_en[1])  irq_code = 64'd1;
             else if (s_en[5])  irq_code = 64'd5;
-            irq_take = (count != '0) && ((m_en | s_en) != '0);
+            // An access the head has already put on the bus is let finish first:
+            // on a multi-cycle port (the unit's and the clusters' die ports,
+            // BriansSupercompute) the device may already have performed it, and
+            // taking the interrupt would perform it again after the trap (a
+            // second LOAD_DATA store, which advances LOAD_ADDR twice).
+            irq_take = (count != '0) && ((m_en | s_en) != '0) && !hd_issued;
         end
         hd_mis   = (hd.funct3[1:0] == 2'd1 && hd.result[0]   != 1'b0) ||
                    (hd.funct3[1:0] == 2'd2 && hd.result[1:0] != 2'd0) ||
@@ -747,6 +753,11 @@ module rob_640
     end
 
     // ---------------- state ----------------
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) hd_issued <= 1'b0;
+        else        hd_issued <= dreq_o && !w_active && !dready_i;
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             head         <= '0;

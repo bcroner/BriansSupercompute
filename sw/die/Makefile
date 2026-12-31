@@ -13,7 +13,8 @@ OUT        ?= ../../build/die
 ARCH  := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany
 # the workers also have Zicbom (spec 3): they clean their result line and poll the stop flag
 WARCH := -march=rv64imac_zicsr_zifencei_zicbom -mabi=lp64 -mcmodel=medany
-CFLAGS := $(ARCH) -O2 -ffreestanding -fno-builtin -nostdlib -nostartfiles -static -Wall -Wl,--no-warn-rwx-segments
+CLKDIV_ODD ?= 0
+CFLAGS := $(ARCH) -O2 -DCLKDIV_ODD=$(CLKDIV_ODD) -ffreestanding -fno-builtin -nostdlib -nostartfiles -static -Wall -Wl,--no-warn-rwx-segments
 
 all:
 	@mkdir -p $(OUT)

@@ -1,0 +1,20 @@
+# Linux on the die's host and die-controller clusters (make die-linux,
+# docs/die.md): two Linux boots under OpenSBI and the getfactors run driven from
+# their user space. Hours in simulation, so it is run by hand from the Actions tab.
+name: die-linux
+on: workflow_dispatch
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator gcc-riscv64-unknown-elf gcc-riscv64-linux-gnu \
+            device-tree-compiler flex bison bc libssl-dev libelf-dev cpio
+      - name: Kernel
+        run: make die-linux-kernel
+      - name: Boot both clusters and run the job from Linux
+        run: make die-linux
