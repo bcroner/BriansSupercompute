@@ -18,6 +18,7 @@
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
 #   make die-gals       the die end to end with the units on different clocks (spec 5.5)
 #   make cluster-linux  Linux on a die cluster on its own (spec 6.1), hours of simulation
+#   make cluster-linux-pcie  the same with the board link and its driver (spec 9)
 #   make die-linux      the same image on the whole die (tens of hours)
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
@@ -319,9 +320,31 @@ $(CLSIM): $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv tb/tb_cluste
 	  --top-module die_cluster $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv $(CURDIR)/tb/tb_cluster.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb" > obj_cluster.log 2>&1 || (grep -m20 -E "%Error|error" obj_cluster.log; false)
 
+# The host cluster with the board link attached, as the die attaches it
+# (rtl/die/cluster_with_pcie.sv), so the host's Linux can drive the root complex
+# through its driver (sw/die/linux/pcie_rc) without the rest of the die.
+PCSIM := obj_clusterpcie$(CLUSTER_HARTS)/Vcluster_with_pcie
+$(PCSIM): $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv \
+	  rtl/die/cluster_with_pcie.sv tb/tb_cluster.cpp
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style \
+	  --Mdir obj_clusterpcie$(CLUSTER_HARTS) $(CTRL_VFLAGS) -GNH=$(CLUSTER_HARTS) \
+	  -GRAM_BYTES=$$(( $(CLUSTER_RAM) * 1024 * 1024 )) --top-module cluster_with_pcie \
+	  $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv \
+	  rtl/die/cluster_with_pcie.sv $(CURDIR)/tb/tb_cluster.cpp \
+	  -CFLAGS "-O2 -std=c++17 -DWITH_PCIE -I$(CURDIR)/tb" > obj_clusterpcie.log 2>&1 \
+	  || (grep -m20 -E "%Error|error" obj_clusterpcie.log; false)
+
+# Boot it and drive the link from the shell: the driver trains it and checks the
+# endpoint's mailbox on probe, then sysfs writes a doubleword into the
+# endpoint's memory, DMAs it into HBM and DMAs it back.
+cluster-linux-pcie: $(HOST_IMG) $(PCSIM)
+	$(PCSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) '+input_after=# ' \
+	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x200 > window_addr; cat window; echo "512 0x40000 8 1" > dma; cat dma; echo 0 > window; echo "512 0x40000 8 2" > dma; echo 0x200 > window_addr; cat window; echo PCIE-DRIVER-$$((21 * 2))\n' \
+	  '+pass_on=PCIE-DRIVER-42'
+
 cluster-linux: $(HOST_IMG) $(CLSIM)
 	$(CLSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=uname -a; nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+	  '+input_after=# ' '+input=uname -a; nproc; echo CLUSTER-LINUX-$$((21 * 2))\n' '+pass_on=CLUSTER-LINUX-42'
 
 # the die-controller cluster's own profile, on as many harts as the die
 # simulation gives it (one per mega-lane, plus the coordinator)
@@ -330,13 +353,13 @@ cluster-linux-dctrl:
 
 cluster-linux-dctrl-run: $(DCTRL_IMG) $(CLSIM)
 	$(CLSIM) +bin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+	  '+input_after=# ' '+input=nproc; echo CLUSTER-LINUX-$$((21 * 2))\n' '+pass_on=CLUSTER-LINUX-42'
 
 # The same image on the whole die (tens of hours of simulation: the die's units
 # are evaluated every cycle even while they are held in reset).
 die-linux: $(HOST_IMG) $(DSIM)
 	$(DSIM) +hostbin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=uname -a; nproc; echo DIE-LINUX-OK\n' '+pass_on=DIE-LINUX-OK'
+	  '+input_after=# ' '+input=uname -a; nproc; echo DIE-LINUX-$$((21 * 2))\n' '+pass_on=DIE-LINUX-42'
 
 die-linux-dctrl: $(DCTRL_IMG) $(DSIM)
 	$(DSIM) +dctrlbin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \

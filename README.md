@@ -423,9 +423,14 @@ activity.
   the host cluster's map at `0x2000_0000` (link training, a mailbox, a window
   into the endpoint's memory and a DMA engine to and from die HBM over an edge
   port of the mesh), the link as a per-doubleword latency, and the endpoint as a
-  model of the BriansArch package. `make pcie-test` exercises all of it. In
-  silicon the controller and PHY are vendor IP; BriansChip still needs a PCIe
-  endpoint added, and the host's Linux a driver for this one.
+  model of the BriansArch package. `make pcie-test` exercises all of it, and the
+  host's Linux drives it through its own driver
+  (`sw/die/linux/pcie_rc`, `make cluster-linux-pcie`): link training and the
+  endpoint's mailbox on probe, then `link`, `mbox`, `window` and `dma` in
+  sysfs. The endpoint is built in BriansChip (`rtl/chip/pcie_ep.sv` there): the
+  BAR is a window on that chip's memory, reached as a fabric master, with this
+  mailbox and an interrupt to its harts. In silicon the controller and PHY are
+  vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -496,7 +501,9 @@ simulation.
 
 Next:
 
-1. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+1. **The board as two packages**: this die's root complex and BriansChip's
+   endpoint are each tested against a model of the other, not against each
+   other in one simulation.
 2. ~~How the shared area and the partitions share HBM.~~ Decided: the bottom
    `HBM_SHARED_MB` (256 MB) is the clusters' shared area and the rest is divided
    equally between the units, 255 MB each on the die, enforced by the width of

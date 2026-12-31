@@ -286,6 +286,37 @@ itself as a per-doubleword latency, and a model of the endpoint:
 
 The DMA engine has an edge port of the mesh of its own (the third, beside the
 two clusters), so its traffic reaches HBM the way the clusters' does.
+
+### The driver
+
+`sw/die/linux/pcie_rc/brians_pcie_rc.c` is the host Linux driver, built into
+the host profile's kernel. The root complex is a register block in the host
+cluster's map rather than a configuration-space host bridge -- the link carries
+one endpoint, the BriansArch package -- so it is a platform driver on the
+`bcroner,supercompute-pcie-rc` node. On probe it trains the link and checks the
+endpoint answers its mailbox, then gives user space `link`, `mbox`, `window`,
+`window_addr` and `dma` in sysfs.
+
+`make cluster-linux-pcie` boots the host profile against
+`rtl/die/cluster_with_pcie.sv`, the cluster and the link wired as the die wires
+them, with this testbench standing in for HBM behind the DMA engine. From the
+shell ([`docs/logs/die-host-cluster-pcie-boot.log`](logs/die-host-cluster-pcie-boot.log)):
+
+```
+[    1.995846] brians-pcie-rc 20000000.pcie-rc: link up, gen 6 x16
+[    1.997708] brians-pcie-rc 20000000.pcie-rc: BriansArch endpoint answered its mailbox
+# cat link                        -> up gen 6 x16
+# echo 0xbadc0ffee0ddf00d > window; cat window  -> 0xbadc0ffee0ddf00d
+# echo "512 0x40000 8 1" > dma; cat dma         -> done
+# echo 0 > window; echo "512 0x40000 8 2" > dma
+# cat window                      -> 0xbadc0ffee0ddf00d
+```
+
+so the word went into the endpoint's memory, out to HBM by DMA, back again, and
+the testbench saw one HBM write and one read. The endpoint itself is now built
+in BriansChip (`rtl/chip/pcie_ep.sv` there), which answers this root complex's
+link, maps its BAR onto that chip's memory as a fabric master and shares this
+mailbox.
 `make pcie-test` trains the link, runs the mailbox round trip, writes and reads
 endpoint memory through the window, DMAs a block each way against a model of HBM
 and checks that the engine will not start while the link is down. In silicon the
@@ -354,8 +385,8 @@ RTL in both, which is why the block-level boot is the one that is run.
   distro on the host, StripperOS micro on the die controllers) is not booted.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* The host's Linux needs a driver for the link of section 9, and BriansChip
-  needs a PCIe endpoint of its own.
+* The board has not been simulated as two packages: this die's root complex and
+  BriansChip's endpoint are each tested against a model of the other.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough

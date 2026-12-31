@@ -130,6 +130,8 @@ Boot HART MEDELEG           : 0x000000000000b109
 
 BusyBox v1.36.1 (2026-12-31 13:22:03 PST) built-in shell (ash)
 
-# nproc; echo CLUSTER-LINUX-OK
-tb-cluster: 46482516 cycles, 7462 bytes of console output
-tb-cluster: PASS (saw "CLUSTER-LINUX-OK")
+# nproc; echo CLUSTER-LINUX-$((21 * 2))
+3
+CLUSTER-LINUX-42
+tb-cluster: 47010776 cycles, 7492 bytes of console output
+tb-cluster: PASS (saw "CLUSTER-LINUX-42")

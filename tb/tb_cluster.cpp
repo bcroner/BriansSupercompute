@@ -9,8 +9,20 @@
 //
 // The die port is answered with zeros: this testbench is the cluster, not the
 // die, and nothing in a boot reaches the fabric unless a driver asks for it.
+//
+// Built with WITH_PCIE the top is cluster_with_pcie, the host cluster with the
+// board link attached as the die attaches it, and this testbench also answers
+// the link's DMA engine out of a memory of its own, standing in for the die's
+// HBM.
+#ifdef WITH_PCIE
+#include "Vcluster_with_pcie.h"
+#define TOP Vcluster_with_pcie
+#else
 #include "Vdie_cluster.h"
+#define TOP Vdie_cluster
+#endif
 #include "verilated.h"
+#include <map>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -50,7 +62,7 @@ int main(int argc, char** argv) {
     }
     if (bins.empty()) { std::printf("give +bin=FILE@ADDR\n"); return 2; }
 
-    auto* t = new Vdie_cluster;
+    auto* t = new TOP;
     uint64_t cyc = 0;
     auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); cyc++; };
 
@@ -78,6 +90,12 @@ int main(int argc, char** argv) {
     tick();
     t->rst_n = 1;
 
+#ifdef WITH_PCIE
+    std::map<uint64_t, uint64_t> hbm;
+    uint64_t dma_reads = 0, dma_writes = 0;
+    t->dma_rsp_i = 0;
+    t->dma_rdata_i = 0;
+#endif
     std::string line, out;
     size_t input_pos = 0;
     uint64_t next_input = 0;
@@ -96,6 +114,16 @@ int main(int argc, char** argv) {
         // the die port: answer with zeros, one cycle later
         t->ext_ready_i = t->ext_req_o;
         t->ext_rdata_i = 0;
+#ifdef WITH_PCIE
+        // the link's DMA engine, against a memory standing in for die HBM
+        if (t->dma_req_o && !t->dma_rsp_i) {
+            if (t->dma_we_o) { hbm[t->dma_addr_o] = t->dma_wdata_o; dma_writes++; }
+            else { t->dma_rdata_i = hbm.count(t->dma_addr_o) ? hbm[t->dma_addr_o] : 0; dma_reads++; }
+            t->dma_rsp_i = 1;
+        } else {
+            t->dma_rsp_i = 0;
+        }
+#endif
         // type +input once +input_after has been printed
         t->uart_rx_valid_i = 0;
         if (input_pos < input.size() && cyc >= next_input && t->uart_rx_ready_o &&
@@ -111,6 +139,11 @@ int main(int argc, char** argv) {
 
     std::printf("tb-cluster: %llu cycles, %zu bytes of console output%s\n", (unsigned long long)cyc,
                 out.size(), exited ? " (the program exited)" : "");
+#ifdef WITH_PCIE
+    std::printf("tb-cluster: the link's DMA engine did %llu reads and %llu writes of die HBM%s\n",
+                (unsigned long long)dma_reads, (unsigned long long)dma_writes,
+                t->link_up_o ? ", link up" : ", link down");
+#endif
     if (passed) std::printf("tb-cluster: PASS (saw \"%s\")\n", pass_on.c_str());
     else if (exited && exitv == 1) std::printf("tb-cluster: PASS (tohost 1)\n");
     else std::printf("tb-cluster: FAIL (tohost 0x%llx, never saw \"%s\")\n", (unsigned long long)exitv,
