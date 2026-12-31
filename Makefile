@@ -8,10 +8,15 @@
 #                       bus wait states and interrupts (RANDOM_N programs)
 #   make test           everything above
 #
+#   make sat3-ref       the worker's getfactors solver port against the original solver
+#   make sat3-iss       the worker image on the worker reference model, all partitions
+#   make pcie-test      the board link to the BriansArch package (docs/die.md)
+#
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
 #   make die-lint       the die RTL, -Wall
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
+#   make die-gals       the same with the units on different clocks (spec 5.5)
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
@@ -31,7 +36,7 @@ WORKER_SKIP   := rv64ui-p-ma_data rv64mi-p-breakpoint
 
 WORKER_RTL := rtl/worker/worker_pmp.sv rtl/worker/worker_muldiv.sv rtl/worker/worker_core.sv
 
-.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean
+.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean pcie-lint pcie-test sat3-ref sat3-iss
 RANDOM_N ?= 20
 
 build/riscv-tests:
@@ -198,7 +203,7 @@ NUM_UNITS   ?= 4
 ROW_UNITS   ?= 2
 HOST_HARTS  ?= 1
 DCTRL_HARTS ?= 3
-DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/brians_supercompute_die.sv
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
@@ -243,6 +248,54 @@ $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
 
+# The worker's port of the getfactors solver core (sw/unit/getfactors/sat3_solver.h)
+#   sat3-ref: compared with the original solver, partition by partition, on random
+#             instances. Needs a clone of github.com/bcroner/getfactors (GETFACTORS).
+#   sat3-iss: the worker image itself on the worker reference model, one partition
+#             per worker, with the instance the die run uses.
+GETFACTORS ?= ../getfactors
+SAT3_REF_N ?= 60
+SAT3_REF_SEEDS ?= 1 2 3 4 5 6 7 8
+
+build/sat3_ref_test: tb/sat3_ref_test.cpp sw/unit/getfactors/sat3_solver.h
+	@mkdir -p build
+	@test -f $(GETFACTORS)/3SATBaseConsole.cpp || { \
+	  echo "sat3-ref: set GETFACTORS to a clone of github.com/bcroner/getfactors"; exit 1; }
+	printf 'typedef long long __int64;\n#define printf_s printf\n' > build/getfactors_shim.h
+	$(CXX) -O2 -std=c++17 -I$(GETFACTORS) -include build/getfactors_shim.h -o $@ \
+	  tb/sat3_ref_test.cpp $(GETFACTORS)/3SATBaseConsole.cpp
+
+sat3-ref: build/sat3_ref_test
+	@for s in $(SAT3_REF_SEEDS); do build/sat3_ref_test $(SAT3_REF_N) $$s || exit 1; done
+
+build/sat3_worker_iss: tb/sat3_worker_iss.cpp tb/worker_iss.hpp tb/elf.hpp sw/unit/getfactors/sat3_solver.h
+	@mkdir -p build
+	$(CXX) -O2 -std=c++17 -Itb -o $@ tb/sat3_worker_iss.cpp
+
+sat3-iss: build/sat3_worker_iss die-sw
+	build/sat3_worker_iss build/die/worker_sat3.elf build/die/instance.bin 7 128
+
+# The board link to the BriansArch package, on its own (docs/die.md)
+PSIM := obj_pcie/Vpcie_link
+$(PSIM): rtl/die/pcie_link.sv tb/tb_pcie.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module pcie_link --Mdir obj_pcie \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/pcie_link.sv $(CURDIR)/tb/tb_pcie.cpp > obj_pcie.log 2>&1 || (tail -30 obj_pcie.log; false)
+
+pcie-lint:
+	verilator --lint-only -Wall --top-module pcie_link rtl/die/pcie_link.sv
+
+pcie-test: $(PSIM)
+	$(PSIM)
+
 # End to end on the die (tb/tb_die.cpp): host -> die controllers -> units -> workers -> back
 die-getfactors: $(DSIM) die-sw
 	$(DSIM) +maxcycles=40000000
+
+# The same run with the units on different clocks (spec 5.5): every second unit
+# at the reference / (CLKDIV_ODD + 1), through its own clock domain and the
+# handshake at the mesh boundary (rtl/die/unit_clock.sv, unit_port_cdc.sv).
+CLKDIV_ODD ?= 1
+die-gals: $(DSIM)
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES) CLKDIV_ODD=$(CLKDIV_ODD)
+	$(DSIM) +maxcycles=80000000
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)

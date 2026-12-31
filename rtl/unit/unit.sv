@@ -18,6 +18,10 @@
 //     lanes wrote back. Lane caches are not snooped: software cleans or
 //     invalidates them through the lane's CMD register (spec 4.4).
 //   * CLINT at 0x0200_0000 for the controllers; mtime also feeds every lane.
+//     With MTIME_EXT (the die sets it) mtime is the die's shared timebase on
+//     mtime_i, counted on the die reference rather than this unit's core clock,
+//     so all 256 units and the host agree on time (spec 5.5); writes to mtime
+//     are then ignored.
 //   * PLIC at 0x0C00_0000: source 1 the UART, source 2 + k lane k's doorbell.
 //   * 16550 UART at 0x1000_0000 (the host console in simulation), a test
 //     finisher at 0x0010_0000 and an optional tohost word, as in BriansRISCV.
@@ -50,10 +54,14 @@ module unit
     parameter logic [63:0] HBM_BYTES = 64'h1000_0000,   // 256 MB
 `endif
     parameter logic [63:0] EXT_BASE  = 64'h40_0000_0000,
-    parameter logic [63:0] EXT_BYTES = 64'h40_0000_0000
+    parameter logic [63:0] EXT_BYTES = 64'h40_0000_0000,
+    parameter bit          MTIME_EXT = 1'b0            // take mtime from the die reference (spec 5.5)
 )(
     input  logic                    clk,
     input  logic                    rst_n,
+    // the die's shared timebase, counted on the die reference, not this unit's
+    // core clock, so every unit and the host agree on time (spec 5.5)
+    input  logic [63:0]             mtime_i,
     // preload (testbench), before reset is released
     input  logic                    load_en_i,
     input  logic [63:0]             load_addr_i,
@@ -151,7 +159,9 @@ module unit
     logic [7:0]           snoop_wmask;
     logic [NUM_CORES-1:0] msip;
     logic [63:0]          mtimecmp [NUM_CORES];
-    logic [63:0]          mtime;
+    logic [63:0]          mtime;                    // this unit's own counter, used when MTIME_EXT is 0
+    logic [63:0]          mtime_eff;
+    assign mtime_eff = MTIME_EXT ? mtime_i : mtime;
     logic [NUM_CORES-1:0] meip, seip;
     logic                 uart_irq;
     logic [63:0]          uart_rdata, plic_rdata;
@@ -191,10 +201,10 @@ module unit
                 .snoop_wdata_i (snoop_wdata),
                 .snoop_wmask_i (snoop_wmask),
                 .irq_msip_i    (msip[gt]),
-                .irq_mtip_i    (mtime >= mtimecmp[gt]),
+                .irq_mtip_i    (mtime_eff >= mtimecmp[gt]),
                 .irq_meip_i    (meip[gt]),
                 .irq_seip_i    (seip[gt]),
-                .mtime_i       (mtime),
+                .mtime_i       (mtime_eff),
                 .core_stall_o  (core_stall_o[gt]),
                 .commit_valid_o(commit_valid_o[gt]),
                 .minstret_o    (minstret_o[gt])
@@ -235,7 +245,7 @@ module unit
             logic [15:0] sleep, rv;
             lane #(.NW(16), .HART_BASE(64'(NL) + 64'd1 + 64'(16 * gl)), .RAM_BASE(RAM_BASE), .RAM_BYTES(RAM_BYTES),
                    .HBM_BASE(HBM_BASE), .HBM_BYTES(HBM_BYTES)) u_lane (
-                .clk(clk), .rst_n(rst_n), .mtime_i(mtime),
+                .clk(clk), .rst_n(rst_n), .mtime_i(mtime_eff),
                 .mem_req_o(l_req[gl]), .mem_we_o(l_we[gl]), .mem_addr_o(l_addr[gl]),
                 .mem_wdata_o(l_wdata[gl]), .mem_wmask_o(l_wmask[gl]),
                 .mem_ready_i(l_ready[gl]), .mem_rdata_i(l_rline), .mem_err_i(l_err[gl]),
@@ -420,7 +430,7 @@ module unit
                 for (int h = 0; h < NUM_CORES; h++)
                     if (64'(h) / 64'd2 == (off >> 3)) r[(h % 2) * 32] = msip[h];
             end else if (off == 64'hBFF8) begin
-                r = mtime;
+                r = mtime_eff;
             end else if (off < 64'hBFF8) begin
                 for (int h = 0; h < NUM_CORES; h++)
                     if (64'(h) == ((off - 64'h4000) >> 3)) r = mtimecmp[h];

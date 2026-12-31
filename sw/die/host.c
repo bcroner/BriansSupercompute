@@ -28,17 +28,7 @@ static void load_all_units(u64 dst, const unsigned char* b, const unsigned char*
 }
 
 static int satisfies(const sat3_header_t* h, const sat3_clause_t* c, u64 z) {
-    for (u32 k = 0; k < h->num_clauses; k++) {
-        int ok = 0;
-        for (int j = 0; j < 3; j++) {
-            int l = c[k].lit[j];
-            u32 v = (u32)(l > 0 ? l - 1 : -l - 1);
-            int b = (int)((z >> v) & 1);
-            if ((l > 0 && b) || (l < 0 && !b)) ok = 1;
-        }
-        if (!ok) return 0;
-    }
-    return 1;
+    return sat3_satisfies(c, h->num_clauses, z);        // sw/unit/getfactors/sat3_solver.h
 }
 
 static void finish(u64 code) {            // 0 = pass
@@ -64,15 +54,26 @@ int main(u64 hart) {
     u64* dst = (u64*)&h;
     for (u64 i = 0; i < sizeof h / 8; i++) dst[i] = src[i];
     const sat3_clause_t* cl = (const sat3_clause_t*)(instance_bin + sizeof(sat3_header_t));
-    if (chops > h.num_vars) finish(2);
+    if (chops + h.leading_trues + 3 > h.num_vars) finish(2);   // every partition needs bits left to search
     h.chops = chops;
     h.total_workers = (u32)total;
     const u64* hw = (const u64*)&h;
     for (u64 i = 0; i < sizeof h / 8; i++) wr(HBM_WIN + J_INSTANCE + 8 * i, hw[i]);
     const u64* cw = src + sizeof h / 8;
     for (u64 i = 0; i < h.num_clauses; i++) wr(HBM_WIN + J_INSTANCE + sizeof h + 8 * i, cw[i]);
-    puts_("host: instance in HBM: "); putdec(h.num_vars); puts_(" variables, "); putdec(h.num_clauses);
+    puts_("host: instance in HBM: "); putdec(h.num_vars - 2); puts_(" variables, "); putdec(h.num_clauses);
     puts_(" clauses, 2^"); putdec(chops); puts_(" partitions\n");
+
+    // per-unit clocks (spec 5.5): with CLKDIV_ODD set, every second unit runs
+    // at reference / (CLKDIV_ODD + 1), so the die runs with its units on
+    // different clocks. Written while the units are held in reset.
+#ifndef CLKDIV_ODD
+#define CLKDIV_ODD 0
+#endif
+    if (CLKDIV_ODD) {
+        for (u64 u = 1; u < units; u += 2) wr(UCTL(u, U_CLKDIV), CLKDIV_ODD);
+        puts_("host: odd units clocked at the reference / "); putdec(CLKDIV_ODD + 1); putc_('\n');
+    }
 
     // 3. every unit's RAM, in one pass
     load_all_units(UNIT_RAM, unit_ctrl_bin, unit_ctrl_end);
@@ -82,6 +83,7 @@ int main(u64 hart) {
     // 4. go
     for (u64 u = 0; u < units; u++) wr(HBM_WIN + J_RESULTS + 8 * u, 0x5a5a5a5aUL);
     wr(HBM_WIN + J_DONE, 0);
+    wr(HBM_WIN + J_ABORT, 0);
     wr(HBM_WIN + J_GO, 1);
 
     // 5. results

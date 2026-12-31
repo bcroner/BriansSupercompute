@@ -19,6 +19,7 @@ typedef short         i16;
 #define U_MBOX_FROM 0x20
 #define U_STATUS    0x28        // bit 0 running, bit 1 exited
 #define U_EXIT_VAL  0x30
+#define U_CLKDIV    0x38        // bits 7:0 clock divisor (reference / (d + 1)), bit 8 gate (spec 5.5)
 
 // die information
 #define I_NUM_UNITS 0x00
@@ -27,7 +28,7 @@ typedef short         i16;
 #define I_HOST      0x18
 #define I_DCTRL     0x20
 
-// job layout in HBM (offsets from the start of HBM)
+// job layout in HBM (offsets from the start of HBM; J_ABORT is with the types below)
 #define J_INSTANCE  0x00000UL   // sat3_header_t, then the clauses
 #define J_GO        0x10000UL   // host -> die controllers: 1 = start
 #define J_DONE      0x10008UL   // die controllers -> host: 1 = finished
@@ -42,11 +43,11 @@ typedef short         i16;
 #define UART_THR    0x10000000UL
 #define FINISHER    0x00100000UL
 
-typedef struct __attribute__((packed)) { i16 lit[3]; i16 pad; } sat3_clause_t;
-typedef struct {
-    u32 num_vars, num_clauses, chops, total_workers;
-    u64 fixed_mask, reserved;
-} sat3_header_t;
+// the instance format and the solver conventions (variables from 2, FALSE_3SAT
+// padding) come from the worker's port of the getfactors core
+#include "../unit/getfactors/sat3_solver.h"
+
+#define J_ABORT     0x10020UL   // set to 1 by the first unit with a witness; the others stop
 
 static inline u64  rd(u64 a)        { return *(volatile u64*)a; }
 static inline void wr(u64 a, u64 v) { *(volatile u64*)a = v; }

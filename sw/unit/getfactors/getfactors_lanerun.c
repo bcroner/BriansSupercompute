@@ -1,5 +1,13 @@
-// Freestanding Linux user-space runner for bcroner/getfactors across all NL lanes (256 workers).
+// Freestanding Linux user-space runner for bcroner/getfactors across all NL lanes
+// of this unit (16 * NL workers), from the unit's own Linux (docs/unit.md).
 // Usage: getfactors_lanerun NL [NVARS] [NCLAUSES]
+//
+// It builds a planted instance in the unit's HBM partition, in the getfactors
+// conventions (variables from 2, FALSE_3SAT padding: sat3_solver.h), starts
+// every lane on the worker image and checks the witness the workers return.
+#include "sat3_arena.h"
+#include "sat3_solver.h"
+
 typedef unsigned long u64;
 typedef unsigned int  u32;
 typedef short         i16;
@@ -7,25 +15,11 @@ typedef short         i16;
 #ifndef JOB_PA
 #define JOB_PA   0x103FC0000UL   /* 256 KB reserved arena at top of HBM */
 #endif
-#define JOB_SIZE 0x40000UL
+#define JOB_SIZE ((ARENA_SIZE + 0xFFFUL) & ~0xFFFUL)
 #define LANES_PA 0x20000000UL
 
 enum { RUN = 0x000, RESET_PC = 0x008, STATUS = 0x010, DOORBELL = 0x018, CMD = 0x028, DB_VAL = 0x100 };
 enum { SYS_openat = 56, SYS_write = 64, SYS_exit = 93, SYS_mmap = 222, SYS_nanosleep = 101 };
-
-typedef struct __attribute__((packed)) {
-    i16 lit[3];
-    i16 pad;
-} sat3_clause_t;
-
-typedef struct {
-    u32 num_vars;
-    u32 num_clauses;
-    u32 chops;
-    u32 total_workers;
-    u64 fixed_mask;
-    u64 reserved;
-} sat3_header_t;
 
 static long sys(long n, long a, long b, long c, long d, long e, long f) {
     register long a0 asm("a0") = a, a1 asm("a1") = b, a2 asm("a2") = c, a3 asm("a3") = d,
@@ -60,7 +54,9 @@ void start_c(long* sp) {
     u32 nvars = (argc > 2) ? (u32)num(argv[2]) : 16;
     u32 nclauses = (argc > 3) ? (u32)num(argv[3]) : 64;
     u64 total_workers = nl * 16;
-    u32 chops = (nl >= 16) ? 8 : (nl >= 4 ? 6 : 5);
+    u32 chops = 0;
+    while ((1UL << chops) < total_workers) chops++;      // one partition per worker
+    u32 n = nvars + 2;                                   // variables 2 .. n-1
 
     long fd = sys(SYS_openat, -100, (long)"/dev/mem", 02 | 04010000, 0, 0, 0);
     if (fd < 0) { out("getfactors_lanerun: open /dev/mem failed\n"); sys(SYS_exit, 1, 0, 0, 0, 0, 0); }
@@ -71,30 +67,35 @@ void start_c(long* sp) {
     const u64* src = (const u64*)worker_bin_start;
     u64 bin_words = (u64)(worker_bin_end - worker_bin_start + 7) / 8;
     for (u64 i = 0; i < bin_words; i++) arena[i] = src[i];
-    arena[0x7F8 / 8] = nl + 1;
+    arena[ARENA_BASE_HART / 8] = nl + 1;
+    arena[ARENA_BASE_IDX / 8] = 0;                       // one unit: global index = local
+    arena[ARENA_ABORT / 8] = 0;
 
-    volatile sat3_header_t* hdr = (volatile sat3_header_t*)((u64)arena + 0x10800ULL);
-    hdr->num_vars = nvars;
+    volatile sat3_header_t* hdr = (volatile sat3_header_t*)((u64)arena + ARENA_HEADER);
+    hdr->num_vars = n;
     hdr->num_clauses = nclauses;
     hdr->chops = chops;
     hdr->total_workers = (u32)total_workers;
-    hdr->fixed_mask = 0;
+    hdr->leading_trues = 0;
     hdr->reserved = 0;
 
-    // Plant a known secret witness Z = 0xB5A3 & ((1 << nvars) - 1) inside partition 181 (0xB5)
-    u64 secret_z = 0xB5A3ULL & ((1ULL << nvars) - 1ULL);
-    volatile sat3_clause_t* clauses = (volatile sat3_clause_t*)((u64)arena + 0x10820ULL);
+    // Plant a witness in the partition of the last worker, so the search has to
+    // reach the far end of the space.
+    u64 free_bits = nvars - chops;
+    u64 secret_z = (((total_workers - 1) << free_bits) | (0xA3ULL & ((1ULL << free_bits) - 1ULL))) << 2;
+    volatile sat3_clause_t* clauses = (volatile sat3_clause_t*)((u64)arena + ARENA_CLAUSES);
     for (u32 c = 0; c < nclauses; c++) {
-        i16 v0 = (i16)((c % nvars) + 1);
-        i16 v1 = (i16)(((c * 3 + 1) % nvars) + 1);
-        i16 v2 = (i16)(((c * 7 + 2) % nvars) + 1);
-        clauses[c].lit[0] = ((secret_z >> (v0 - 1)) & 1ULL) ? v0 : (i16)-v0;
+        i16 v0 = (i16)(2 + (c % nvars));
+        i16 v1 = (i16)(2 + ((c * 3 + 1) % nvars));
+        i16 v2 = (i16)(2 + ((c * 7 + 2) % nvars));
+        // the first literal is set true by the planted witness, so every clause is
+        clauses[c].lit[0] = ((secret_z >> v0) & 1ULL) ? v0 : (i16)-v0;
         clauses[c].lit[1] = (c & 1) ? v1 : (i16)-v1;
         clauses[c].lit[2] = (c & 2) ? v2 : (i16)-v2;
         clauses[c].pad = 0;
     }
 
-    volatile u64* results = (volatile u64*)((u64)arena + 0x11000ULL);
+    volatile u64* results = (volatile u64*)((u64)arena + ARENA_RESULTS);
     for (u64 w = 0; w < total_workers; w++) results[w] = 0;
     io_fence();
 
@@ -106,7 +107,7 @@ void start_c(long* sp) {
         io_fence();
         while ((lane_regs[k][STATUS / 8] >> 16) & 1) {}
         lane_regs[k][DOORBELL / 8] = 0xFFFF;
-        lane_regs[k][RESET_PC / 8] = JOB_PA;
+    lane_regs[k][RESET_PC / 8] = JOB_PA;
         io_fence();
         lane_regs[k][RUN / 8] = 0xFFFF;
     }
@@ -139,6 +140,7 @@ void start_c(long* sp) {
             winning_worker = w;
         }
     }
+    int ok = sat_count >= 1 && sat3_satisfies((const sat3_clause_t*)clauses, nclauses, witness);
 
     out("getfactors_lanerun: workers="); outn(total_workers);
     out(" chops="); outn(chops);
@@ -146,7 +148,9 @@ void start_c(long* sp) {
     out(" winner=worker_"); outn(winning_worker);
     out(" witness="); outx(witness); out("\n");
 
-    sys(SYS_exit, (sat_count >= 1 && witness == secret_z) ? 0 : 1, 0, 0, 0, 0, 0);
+    out(ok ? "getfactors_lanerun: the witness satisfies every clause\n"
+           : "getfactors_lanerun: NO VALID WITNESS\n");
+    sys(SYS_exit, ok ? 0 : 1, 0, 0, 0, 0, 0);
 }
 
 asm(".text\n.globl _start\n_start:\n  .option push\n  .option norelax\n  la gp, __global_pointer$\n  .option pop\n"

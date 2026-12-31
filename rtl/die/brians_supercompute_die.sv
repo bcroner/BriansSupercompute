@@ -105,6 +105,17 @@ module brians_supercompute_die
     logic [63:0]          exit_val  [NUM_UNITS];
     logic [NUM_UNITS-1:0] u_exit_valid;
     logic [63:0]          u_exit_val [NUM_UNITS];
+    logic [7:0]           clkdiv    [NUM_UNITS];      // this unit's clock is the reference / (clkdiv + 1)
+    logic [NUM_UNITS-1:0] clkgate;                    // its clock is stopped
+    logic [NUM_UNITS-1:0] uclk;                       // its core clock (spec 5.5)
+
+    // The die's timebase: counted on the reference, so every unit's mtime and
+    // the clusters' agree whatever their core clocks do (spec 5.5).
+    logic [63:0] die_mtime;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) die_mtime <= '0;
+        else        die_mtime <= die_mtime + 64'd1;
+    end
     assign unit_running_o = run;
     assign unit_exited_o  = exited;
 
@@ -149,10 +160,22 @@ module brians_supercompute_die
     logic [63:0] cx_wdata [2];
     logic [7:0]  cx_wmask [2];
     logic [63:0] cx_rdata [2];
-    logic [1:0]  e_req, e_rsp;
-    logic [1:0]  e_op    [2];
-    logic [35:0] e_addr  [2];
-    logic [63:0] e_rdata [2];
+    // mesh edge ports: 0 the host cluster, 1 the die-controller cluster, 2 the
+    // PCIe DMA engine (spec section 9)
+    localparam int unsigned NEDGE = 3;
+    logic [NEDGE-1:0] e_req, e_rsp;
+    logic [1:0]       e_op    [NEDGE];
+    logic [35:0]      e_addr  [NEDGE];
+    logic [63:0]      e_wdata [NEDGE];
+    logic [7:0]       e_wmask [NEDGE];
+    logic [63:0]      e_rdata [NEDGE];
+
+    // ---------------- the link to the BriansArch package ----------------
+    localparam logic [63:0] PCIE_WIN = 64'h2000_0000;      // in the host cluster's map
+    logic        pcie_reg_req, pcie_reg_ready;
+    logic [63:0] pcie_reg_rdata;
+    logic        pcie_link_up, pcie_dma_we;
+    logic [63:0] pcie_dma_words;
     logic [1:0]  cr_rsp;
     logic [63:0] cr_rdata [2];
 
@@ -160,15 +183,46 @@ module brians_supercompute_die
         return a >= HBM_WIN && a < HBM_WIN + HBM_SIZE;
     endfunction
 
+    function automatic logic cx_is_pcie(input logic [63:0] a);
+        return a >= PCIE_WIN && a < PCIE_WIN + 64'h1000;
+    endfunction
+
     always_comb begin
         for (int ci = 0; ci < 2; ci++) begin
             e_req[ci]    = cx_req[ci] && cx_is_hbm(cx_addr[ci]);
             e_op[ci]     = cx_we[ci] ? OP_WR : OP_RD;
             e_addr[ci]   = 36'(cx_addr[ci] - HBM_WIN);
-            cx_ready[ci] = cx_is_hbm(cx_addr[ci]) ? e_rsp[ci] : cr_rsp[ci];
-            cx_rdata[ci] = cx_is_hbm(cx_addr[ci]) ? e_rdata[ci] : cr_rdata[ci];
+            e_wdata[ci]  = cx_wdata[ci];
+            e_wmask[ci]  = cx_wmask[ci];
+            cx_ready[ci] = cx_is_hbm(cx_addr[ci]) ? e_rsp[ci] :
+                           (ci == 0 && cx_is_pcie(cx_addr[ci])) ? pcie_reg_ready : cr_rsp[ci];
+            cx_rdata[ci] = cx_is_hbm(cx_addr[ci]) ? e_rdata[ci] :
+                           (ci == 0 && cx_is_pcie(cx_addr[ci])) ? pcie_reg_rdata : cr_rdata[ci];
         end
+        // only the host cluster reaches the root complex
+        pcie_reg_req = cx_req[0] && cx_is_pcie(cx_addr[0]);
     end
+
+    pcie_link u_pcie (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .reg_req_i   (pcie_reg_req),
+        .reg_we_i    (cx_we[0]),
+        .reg_addr_i  (cx_addr[0][11:0]),
+        .reg_wdata_i (cx_wdata[0]),
+        .reg_ready_o (pcie_reg_ready),
+        .reg_rdata_o (pcie_reg_rdata),
+        .hbm_req_o   (e_req[2]),
+        .hbm_we_o    (pcie_dma_we),
+        .hbm_addr_o  (e_addr[2]),
+        .hbm_wdata_o (e_wdata[2]),
+        .hbm_wmask_o (e_wmask[2]),
+        .hbm_rsp_i   (e_rsp[2]),
+        .hbm_rdata_i (e_rdata[2]),
+        .link_up_o   (pcie_link_up),
+        .dma_words_o (pcie_dma_words)
+    );
+    assign e_op[2] = pcie_dma_we ? OP_WR : OP_RD;
 
     // ---------------- control registers ----------------
     // One cluster register access per cycle (round robin) and every unit's own
@@ -187,7 +241,7 @@ module brians_supercompute_die
         for (int i = 0; i < 2; i++) begin
             logic k;
             k = 1'(cr_rr + 1'(i));
-            if (!cw_sel && cx_req[k] && !cx_is_hbm(cx_addr[k]) && !cr_rsp[k]) begin cw_sel = 1'b1; cw_cs = k; end
+            if (!cw_sel && cx_req[k] && !cx_is_hbm(cx_addr[k]) && !(k == 0 && cx_is_pcie(cx_addr[k])) && !cr_rsp[k]) begin cw_sel = 1'b1; cw_cs = k; end
         end
         cw_addr = cx_addr[cw_cs];
         cw_wd   = cx_wdata[cw_cs];
@@ -206,6 +260,7 @@ module brians_supercompute_die
             32'h20: return mbox_from[u];
             32'h28: return {62'd0, exited[u], run[u]};
             32'h30: return exit_val[u];
+            32'h38: return {55'd0, clkgate[u], clkdiv[u]};
             default: return 64'd0;
         endcase
     endfunction
@@ -254,6 +309,8 @@ module brians_supercompute_die
                     ld_data[gu]   <= '0;
                     mbox_to[gu]   <= '0;
                     mbox_from[gu] <= '0;
+                    clkdiv[gu]    <= 8'd0;
+                    clkgate[gu]   <= 1'b0;
                     exit_val[gu]  <= '0;
                     ur_rsp[gu]    <= 1'b0;
                     ur_rdata[gu]  <= '0;
@@ -274,6 +331,12 @@ module brians_supercompute_die
                                         ld_addr[gu] <= ld_addr[gu] + 64'd8;
                                     end
                             32'h18: mbox_to[gu] <= cw_wd;
+                            32'h38: if (!run[gu]) begin               // CLKDIV: only while held in reset
+                                        clkdiv[gu]  <= cw_wd[7:0];
+                                        clkgate[gu] <= cw_wd[8];
+                                    end else begin
+                                        clkgate[gu] <= cw_wd[8];      // gating is allowed any time
+                                    end
                             default: ;
                         endcase
                     end
@@ -319,12 +382,52 @@ module brians_supercompute_die
             assign uload_addr = unit_load_en_i[u] ? load_addr_i : ld_addr[u] - 64'd8;
             assign uload_data = unit_load_en_i[u] ? load_data_i : ld_data[u];
 
+            // this unit's core clock (spec 5.5): the die reference while it is
+            // held in reset, so the clusters can load its RAM at full rate,
+            // then reference / (CLKDIV + 1) once it is released
+            unit_clock u_clk (
+                .clk    (clk),
+                .rst_n  (rst_n),
+                .run_i  (run[u]),
+                .div_i  (clkdiv[u]),
+                .gate_i (clkgate[u]),
+                .uclk_o (uclk[u])
+            );
+
+            // the unit's own side of the die port, in its own clock
+            logic        ex_req, ex_we, ex_ready;
+            logic [63:0] ex_addr, ex_wdata, ex_rdata;
+            logic [7:0]  ex_wmask;
+
+            unit_port_cdc u_cdc (
+                .uclk     (uclk[u]),
+                .urst_n   (urst_n),
+                .u_req_i  (ex_req),
+                .u_we_i   (ex_we),
+                .u_addr_i (ex_addr),
+                .u_wdata_i(ex_wdata),
+                .u_wmask_i(ex_wmask),
+                .u_ready_o(ex_ready),
+                .u_rdata_o(ex_rdata),
+                .clk      (clk),
+                .rst_n    (rst_n),
+                .d_req_o  (ux_req[u]),
+                .d_we_o   (ux_we[u]),
+                .d_addr_o (ux_addr[u]),
+                .d_wdata_o(ux_wdata[u]),
+                .d_wmask_o(ux_wmask[u]),
+                .d_ready_i(ux_ready[u]),
+                .d_rdata_i(ux_rdata[u])
+            );
+
             unit #(
                 .NL        (UNIT_LANES),
-                .HBM_BYTES (64'(UNIT_HBM_MB) << 20)
+                .HBM_BYTES (64'(UNIT_HBM_MB) << 20),
+                .MTIME_EXT (1'b1)
             ) u_unit (
-                .clk             (clk),
+                .clk             (uclk[u]),
                 .rst_n           (urst_n),
+                .mtime_i         (die_mtime),
                 .load_en_i       (uload_en),
                 .load_addr_i     (uload_addr),
                 .load_data_i     (uload_data),
@@ -347,13 +450,13 @@ module brians_supercompute_die
                 .core_stall_o    (core_stall_unused),
                 .commit_valid_o  (commit_valid_unused),
                 .minstret_o      (minstret_unused),
-                .ext_req_o       (ux_req[u]),
-                .ext_we_o        (ux_we[u]),
-                .ext_addr_o      (ux_addr[u]),
-                .ext_wdata_o     (ux_wdata[u]),
-                .ext_wmask_o     (ux_wmask[u]),
-                .ext_ready_i     (ux_ready[u]),
-                .ext_rdata_i     (ux_rdata[u])
+                .ext_req_o       (ex_req),
+                .ext_we_o        (ex_we),
+                .ext_addr_o      (ex_addr),
+                .ext_wdata_o     (ex_wdata),
+                .ext_wmask_o     (ex_wmask),
+                .ext_ready_i     (ex_ready),
+                .ext_rdata_i     (ex_rdata)
             );
         end
     endgenerate
@@ -362,7 +465,7 @@ module brians_supercompute_die
     megalane_mesh #(
         .NUM_UNITS  (NUM_UNITS),
         .ROW_UNITS  (ROW_UNITS),
-        .NEDGE      (2),
+        .NEDGE      (NEDGE),
         .SLICE_LINES(ML_SLICE_LINES),
         .HBM_LAT    (HBM_LAT),
         .HBM_SIM_MB (HBM_SIM_MB)
@@ -379,8 +482,8 @@ module brians_supercompute_die
         .e_req_i        (e_req),
         .e_op_i         (e_op),
         .e_addr_i       (e_addr),
-        .e_wdata_i      (cx_wdata),
-        .e_wmask_i      (cx_wmask),
+        .e_wdata_i      (e_wdata),
+        .e_wmask_i      (e_wmask),
         .e_rsp_o        (e_rsp),
         .e_rdata_o      (e_rdata),
         .hbm_load_en_i  (hbm_load_en_i),
@@ -398,7 +501,7 @@ module brians_supercompute_die
     logic        dctrl_exit_unused;
     logic [63:0] dctrl_exit_val_unused;
 
-    die_cluster #(.NH(HOST_HARTS), .RAM_BYTES(HOST_RAM_BYTES)) u_host (
+    die_cluster #(.NH(HOST_HARTS), .RAM_BYTES(HOST_RAM_BYTES), .HAS_PCIE(1'b1), .PCIE_BASE(PCIE_WIN)) u_host (
         .clk(clk), .rst_n(rst_n),
         .load_en_i(host_load_en_i), .load_addr_i(load_addr_i), .load_data_i(load_data_i),
         .tohost_addr_i(host_tohost_addr_i),

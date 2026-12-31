@@ -3,20 +3,22 @@ RVGCC   ?= riscv64-unknown-elf-gcc
 RVOBJCP ?= riscv64-unknown-elf-objcopy
 NUM_UNITS  ?= 4
 UNIT_LANES ?= 2
-NVARS      ?= 14
-NCLAUSES   ?= 64
+NVARS      ?= 9
+NCLAUSES   ?= 12
 SEED       ?= 1
 OUT        ?= ../../build/die
 
 ARCH  := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany
-CFLAGS := $(ARCH) -O2 -ffreestanding -fno-builtin -nostdlib -nostartfiles -static -Wall -Wl,--no-warn-rwx-segments
+WARCH := -march=rv64imac_zicsr_zifencei_zicbom -mabi=lp64 -mcmodel=medany   # the worker uses Zicbom
+CLKDIV_ODD ?= 0
+CFLAGS := $(ARCH) -O2 -DCLKDIV_ODD=$(CLKDIV_ODD) -ffreestanding -fno-builtin -nostdlib -nostartfiles -static -Wall -Wl,--no-warn-rwx-segments
 
 all:
 	@mkdir -p $(OUT)
-	$(RVGCC) $(ARCH) -O2 -static -nostdlib -nostartfiles -Wl,--no-warn-rwx-segments \
+	$(RVGCC) $(WARCH) -O2 -static -nostdlib -nostartfiles -Wall -Wl,--no-warn-rwx-segments \
 	  -T ../unit/getfactors/link.ld ../unit/getfactors/entry.S ../unit/getfactors/worker_sat3.c -o $(OUT)/worker_sat3.elf
 	$(RVOBJCP) -O binary $(OUT)/worker_sat3.elf $(OUT)/worker_sat3.bin
-	$(RVGCC) $(ARCH) -static -nostdlib -nostartfiles -DNL=$(UNIT_LANES) -Wl,--no-warn-rwx-segments -Ttext=0x80000000 \
+	$(RVGCC) $(ARCH) -static -nostdlib -nostartfiles -DNL=$(UNIT_LANES) -I../unit/getfactors -Wl,--no-warn-rwx-segments -Ttext=0x80000000 \
 	  unit_ctrl.S -o $(OUT)/unit_ctrl.elf
 	$(RVOBJCP) -O binary $(OUT)/unit_ctrl.elf $(OUT)/unit_ctrl.bin
 	python3 gen_instance.py $(NVARS) $(NCLAUSES) $$(( $(NUM_UNITS) * $(UNIT_LANES) * 16 )) $(SEED) $(OUT)/instance.bin

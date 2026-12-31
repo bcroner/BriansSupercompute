@@ -7,6 +7,7 @@
 // through mailboxes and HBM. The host checks the witness and ends the run
 // through tohost; this testbench checks the witness again against the instance.
 #include "Vbrians_supercompute_die.h"
+#include "../sw/unit/getfactors/sat3_solver.h"
 #include "verilated.h"
 #include "elf.hpp"
 #include <cstdio>
@@ -93,17 +94,11 @@ int main(int argc, char** argv) {
         std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         uint32_t nvars, ncl;
         std::memcpy(&nvars, &b[0], 4); std::memcpy(&ncl, &b[4], 4);
-        witness_ok = b.size() >= 32 + 8 * ncl;
-        for (uint32_t c = 0; c < ncl && witness_ok; c++) {
-            int16_t l[3];
-            std::memcpy(l, &b[32 + 8 * c], 6);
-            bool s = false;
-            for (int j = 0; j < 3; j++) {
-                int v = l[j] > 0 ? l[j] - 1 : -l[j] - 1;
-                if ((l[j] > 0) == (((z >> v) & 1) != 0)) s = true;
-            }
-            witness_ok = s;
-        }
+        // getfactors conventions: variables from 2, FALSE_3SAT (-1) padding
+        // (sw/unit/getfactors/sat3_solver.h)
+        witness_ok = b.size() >= 32 + 8 * ncl && nvars >= 3;
+        if (witness_ok)
+            witness_ok = sat3_satisfies(reinterpret_cast<const sat3_clause_t *>(&b[32]), ncl, z) != 0;
     }
     std::printf("tb: %d units, %llu cycles (units ran %llu-%llu); mega-lane hits %llu misses %llu write-backs %llu; "
                 "HBM reads %llu writes %llu\n",

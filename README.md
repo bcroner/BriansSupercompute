@@ -5,7 +5,11 @@ A 65,536-worker RISC-V die built to run the [getfactors](https://github.com/bcro
 Status: **RTL in simulation, all five build-plan steps done** (section 11): worker,
 lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
 3SAT run from the host through the die controllers to the workers
-([`docs/die.md`](docs/die.md)). Every size, area and power figure here is still
+([`docs/die.md`](docs/die.md)). The workers run a port of the getfactors solver
+core itself, checked against the original solver partition by partition
+([`docs/solver.md`](docs/solver.md)); the units are in their own clock domains
+(section 5.5) and the board link to BriansArch is modelled (section 9). What is
+still missing is in section 11. Every size, area and power figure here is still
 an estimate from structure, not from synthesis, and should be treated as good to
 about +-50% (logic) or +-20% (SRAM).
 
@@ -222,12 +226,20 @@ Each unit is its own clock domain (GALS):
 
 * A per-unit all-digital PLL, fed by the die reference, sets the unit's core
   clock independently; the host can change it, gate it, or power the unit
-  down.
+  down. As built ([`rtl/die/unit_clock.sv`](rtl/die/unit_clock.sv)): the PLL is
+  a divider off the reference, set in the unit's `CLKDIV` register while the
+  unit is held in reset, and gated at any time. A unit in reset is clocked by
+  the reference, so the clusters load its RAM at full rate.
 * The unit-to-mesh boundary uses asynchronous FIFOs, so no unit depends on
-  another's clock.
+  another's clock. As built
+  ([`rtl/die/unit_port_cdc.sv`](rtl/die/unit_port_cdc.sv)): the die port carries
+  one transaction at a time, so the crossing is a two-flop request/acknowledge
+  handshake in each direction rather than a FIFO; a deeper FIFO is what several
+  outstanding transactions would need.
 * The **timebase** (`mtime`) for every unit counts the shared die reference,
   not the unit's core clock, so all 256 Linux instances and the host agree on
-  time even when their core clocks differ.
+  time even when their core clocks differ. As built: the die counts it and
+  every unit takes it on `mtime_i` (`MTIME_EXT`).
 * Voltage is shared per group of units (for example per mesh row); full per-
   unit voltage control would need 256 regulators and is left out.
 
@@ -348,11 +360,20 @@ solver uses no floating point). Die controllers split the search space across
 mega-lanes, unit controllers split it across lanes, and the first worker to
 find a satisfying assignment reports it upward and the rest are stopped.
 
-As built ([`docs/die.md`](docs/die.md)): the host puts the instance in HBM and
-loads every unit, die controllers hand partitions to the units of their
-mega-lanes, and each worker sweeps its partition of Z. The worker is still a
-brute-force sweep of its partition, not a port of the getfactors solver core,
-and other units are not yet stopped early.
+As built ([`docs/solver.md`](docs/solver.md), [`docs/die.md`](docs/die.md)): the
+worker runs the getfactors core itself -- `SATSolver_isSat` and `two_sat`, in
+getfactors' own conventions (variables from 2, FALSE constants as padding) --
+on one partition of Z, within its 2 KB of lane cache and with no heap. It is
+checked against the original solver partition by partition on random instances
+(`make sat3-ref`) and as a RISC-V image on the worker reference model
+(`make sat3-iss`). The first worker with a witness stops the others through the
+arena's abort flag, and its unit publishes `J_ABORT` in HBM, which the other
+units' controllers pick up and pass to their lanes.
+
+One thing the comparison turned up: the Z the original returns does not carry
+the values that clauses with two FALSE pads force, so it can leave such a
+clause unsatisfied. The worker applies those forced values and checks the
+assignment before reporting it ([`docs/solver.md`](docs/solver.md)).
 
 ### 7.5 Host Linux
 
@@ -389,8 +410,14 @@ activity.
 ## 9. Board
 
 * Two packages, each with its own voltage regulators and 4 HBM3 stacks.
-* PCIe Gen6 x16 between them. BriansChip needs a PCIe endpoint added; today
-  it has none.
+* PCIe Gen6 x16 between them, as built in
+  [`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv): the root complex's registers
+  in the host cluster's map at `0x2000_0000` (link training, a mailbox, a window
+  into the endpoint's memory and a DMA engine to and from die HBM over an edge
+  port of the mesh), the link as a per-doubleword latency, and the endpoint as a
+  model of the BriansArch package. `make pcie-test` exercises all of it. In
+  silicon the controller and PHY are vendor IP; BriansChip still needs a PCIe
+  endpoint added, and the host's Linux still needs a driver for this one.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -406,6 +433,9 @@ activity.
 5. PCIe Gen6 or a custom board link between the two packages?
 6. Worker floating point: soft-float only, or an offload path to the lane
    controller's FPU?
+7. ~~How is the search space split across the die?~~ Decided: one partition per
+   worker, the partition index being the worker's global index, with
+   2^chops >= the die's worker count (section 7.4).
 
 ## 11. Build plan
 
@@ -433,9 +463,31 @@ activity.
    against a golden memory. `make die-full`: the full 256-unit die (69,909 cores)
    verilates clean with `-Wall`.
 
-Next: a freestanding port of the getfactors solver core for the workers (7.4),
-Linux on the host and die controllers, the unit's private HBM partition over the
-mega-lane, per-unit clocks, and the PCIe link to BriansArch.
+Since then, within step 5: the workers run the getfactors solver core itself
+(7.4, [`docs/solver.md`](docs/solver.md)) and stop each other once one has a
+witness; every unit has its own clock and its own clock domain at the mesh
+boundary (5.5); and the board link to BriansArch is modelled with its root
+complex, DMA and endpoint (section 9, `make pcie-test`).
+
+Next:
+
+1. **Linux on the host and die controllers** (7.5, 6.1). Both clusters run bare
+   metal today. The unit already boots 17-hart SMP Linux
+   ([`docs/unit.md`](docs/unit.md)), so the pieces exist; the die clusters need a
+   PLIC, more RAM than today's 1 MB and 256 KB, their own device trees and the
+   two images (a distro on the host, a StripperOS micro profile on the die
+   controllers), and a long simulation.
+2. **The unit's private HBM partition over the mega-lane** (5.3). Each unit's
+   256 MB window at `0x1_0000_0000` is still modelled inside the unit instead of
+   being carried to the die's HBM through the row's mega-lane cache, with the
+   partitioning enforced in hardware. The unit's controllers cache that range,
+   so this needs line fills and write-backs over the die port (eight
+   doublewords a line), not just an address translation; the lanes' refill port
+   needs the same.
+3. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+4. **An occurrence index for the solver**, built once per unit and shared by its
+   256 workers, which would cut the worker's inner loops by about a factor of n
+   ([`docs/solver.md`](docs/solver.md)).
 
 ## Sources
 

@@ -79,6 +79,58 @@ Unit control window:
 | `0x20` | `MBOX_FROM`: the unit's `MBOX_OUT` (read only) |
 | `0x28` | `STATUS`: bit 0 running, bit 1 exited (the unit wrote its finisher) |
 | `0x30` | `EXIT_VAL`: the finisher's code |
+| `0x38` | `CLKDIV`: bits 7:0 the unit's clock divisor, bit 8 gate (below) |
+
+### Per-unit clocks (spec 5.5)
+
+Every unit is its own clock domain. `rtl/die/unit_clock.sv` stands for the
+per-unit PLL, its clock mux and its gate cell: a unit runs at the die reference
+divided by `CLKDIV + 1`, or at the reference itself when `CLKDIV` is 0 (the
+default, so a die whose software never writes the register behaves exactly as
+before). `CLKDIV` is only taken while the unit is held in reset, so the source
+changes at reset release and the select is latched on the low phase of the
+reference; bit 8 gates the unit's clock at any time, which freezes the unit and
+starts it again cleanly. A unit in reset is clocked by the reference, so the
+clusters load its RAM at full rate whatever divisor is set.
+
+`rtl/die/unit_port_cdc.sv` is the crossing between a unit and the mesh: the die
+port carries one transaction at a time, so it is a two-flop request/acknowledge
+handshake in each direction, with the payload crossing as stable data qualified
+by the handshake. It costs about two unit clocks plus two die clocks per access
+on top of the mesh and HBM latency. Several outstanding transactions would need
+a real FIFO, as the spec says.
+
+`mtime` is the die's timebase (`die_mtime`), counted on the reference and fed to
+every unit (`MTIME_EXT`), so the units and the clusters agree on time whatever
+their core clocks are; writes to `mtime` inside a unit are ignored.
+
+`make die-gals` runs the whole end-to-end job with every second unit at half the
+reference clock (`CLKDIV_ODD`, set by the host before it releases the units).
+
+### The link to the BriansArch package (spec section 9)
+
+`rtl/die/pcie_link.sv` holds the root complex's registers, in the host cluster's
+map at `0x2000_0000` (the host cluster only; `HAS_PCIE`), a model of the link
+itself as a per-doubleword latency, and a model of the endpoint:
+
+| offset | register |
+|---|---|
+| `0x00` | `CTRL`: bit 0 link enable, bit 1 endpoint reset |
+| `0x08` | `STATUS`: bit 0 link up, bit 1 DMA busy, bit 2 DMA done (write 1 to clear), bits 15:8 lanes, bits 23:16 generation |
+| `0x10` | `MBOX_OUT`: a word for the endpoint |
+| `0x18` | `MBOX_IN`: the word the endpoint left (read only) |
+| `0x20` | `WIN_ADDR`: endpoint byte address for `WIN_DATA` |
+| `0x28` | `WIN_DATA`: one doubleword of endpoint memory through the link; `WIN_ADDR` advances by 8 |
+| `0x30`, `0x38`, `0x40` | `DMA_EP`, `DMA_HBM`, `DMA_LEN` |
+| `0x48` | `DMA_GO`: write 1 endpoint -> HBM, 2 HBM -> endpoint |
+
+The DMA engine has an edge port of the mesh of its own (the third, beside the
+two clusters), so its traffic reaches HBM the way the clusters' does.
+`make pcie-test` trains the link, runs the mailbox round trip, writes and reads
+endpoint memory through the window, DMAs a block each way against a model of HBM
+and checks that the engine will not start while the link is down. In silicon the
+controller and PHY are vendor IP and the endpoint is the other package, which
+has no endpoint yet (README section 9).
 
 The die port is uncached and one doubleword per access, one access at a time
 per unit or cluster. The controller waiting for it holds its bus grant; the
@@ -105,7 +157,11 @@ is software on the die.
    the witness and `DONE` to HBM.
 3. **Each unit**: its controller reads the instance from HBM through the
    mega-lane cache into the worker arena and runs all its lanes; every worker
-   sweeps its partition of Z. Meanwhile its lane controllers read the instance
+   runs the getfactors solver core on its partition of Z
+   ([`docs/solver.md`](solver.md)), and the first one with a witness stops the
+   others through the arena's abort flag. A unit that has a witness writes
+   `J_ABORT` to HBM and flushes it out, and the other units' controllers pick
+   that up while they wait for their lanes and pass it to their workers. Meanwhile its lane controllers read the instance
    from HBM too and leave checksums, so all its controllers contend for the die
    port while the lanes run; the unit controller checks them against its copy
    (and fails the unit on a mismatch). It writes its result to its slot in HBM,
@@ -162,10 +218,11 @@ units.
 
 * The host and die controllers run bare metal; the spec's Linux on them (a
   distro on the host, StripperOS micro on the die controllers) is not booted.
+  The clusters would need a PLIC and more RAM than their 1 MB and 256 KB first.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* Per-unit clocks (spec 5.5): all units share one clock in simulation.
-* PCIe to the BriansArch package.
-* The workers run a brute-force sweep of their partition of Z, not a port of
-  the getfactors solver core (spec 7.4). Units are not stopped early when one
-  finds a witness.
+  The unit's controllers cache that range, so carrying it needs line fills and
+  write-backs over the die port (eight doublewords a line) and the same for the
+  lanes' refill port, not just an address translation.
+* The host's Linux needs a driver for the link of section 9, and BriansChip
+  needs a PCIe endpoint.
