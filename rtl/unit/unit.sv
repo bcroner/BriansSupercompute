@@ -58,18 +58,23 @@ module unit
     parameter bit          MTIME_EXT = 1'b0,           // take mtime from the die reference (spec 5.5)
     // The unit's HBM partition (spec 5.3): with HBM_VIA_DIE it is not memory in
     // this unit but a window on the die's HBM, reached over the die port
-    // through the row's mega-lane cache, at byte offset HBM_DIE_OFF of HBM.
-    // The window is HBM_BYTES wide, so a unit cannot address another's
-    // partition: that is the hardware enforcement of spec 5.3.
+    // through the row's mega-lane cache, at HBM_PART_BASE + unit_id_i *
+    // HBM_BYTES. The window is HBM_BYTES wide, so a unit cannot address
+    // another's partition: that is the hardware enforcement of spec 5.3.
+    // The unit's number comes in on a port, not as a parameter, so all 256
+    // units of a die are one parameterization and Verilator's hierarchical
+    // build (make die-full) elaborates the unit once rather than 256 times.
 `ifdef UNIT_HBM_VIA_DIE
     parameter bit          HBM_VIA_DIE = 1'b1,
 `else
     parameter bit          HBM_VIA_DIE = 1'b0,
 `endif
-    parameter logic [63:0] HBM_DIE_OFF = 64'd0
+    parameter logic [63:0] HBM_PART_BASE = 64'd0
 )(
     input  logic                    clk,
     input  logic                    rst_n,
+    // which unit this is, for its HBM partition (spec 5.3)
+    input  logic [15:0]             unit_id_i,
     // the die's shared timebase, counted on the die reference, not this unit's
     // core clock, so every unit and the host agree on time (spec 5.5)
     input  logic [63:0]             mtime_i,
@@ -147,7 +152,7 @@ module unit
 
     // where a window address lands on the die port: this unit's partition only
     function automatic logic [63:0] hbm_die_addr(input logic [63:0] a);
-        return EXT_BASE + HBM_DIE_OFF + (a - HBM_BASE);
+        return EXT_BASE + HBM_PART_BASE + (64'(unit_id_i) * HBM_BYTES) + (a - HBM_BASE);
     endfunction
 
     function automatic logic [MB-1:0] widx(input logic [63:0] a);

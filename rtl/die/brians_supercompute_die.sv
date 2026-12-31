@@ -436,10 +436,11 @@ module brians_supercompute_die
                 .HBM_BYTES   (64'(UNIT_HBM_MB) << 20),
                 .MTIME_EXT   (1'b1),
                 // the partition is the die's HBM, through this row's mega-lane cache
-                .HBM_VIA_DIE (1'b1),
-                .HBM_DIE_OFF (HBM_PART_BASE + 64'(u) * (64'(UNIT_HBM_MB) << 20))
+                .HBM_VIA_DIE   (1'b1),
+                .HBM_PART_BASE (HBM_PART_BASE)
             ) u_unit (
                 .clk             (uclk[u]),
+                .unit_id_i       (16'(u)),
                 .rst_n           (urst_n),
                 .mtime_i         (die_mtime),
                 .load_en_i       (uload_en),

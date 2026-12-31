@@ -176,7 +176,11 @@ units.
 A unit's window at `0x1_0000_0000` is not memory inside the unit: it is that
 unit's own slice of the die's HBM, `UNIT_HBM_MB` wide, starting at
 `HBM_PART_BASE + unit * UNIT_HBM_MB`, reached over the die port through the
-row's mega-lane cache like everything else the unit reads from HBM. The window
+row's mega-lane cache like everything else the unit reads from HBM. A unit's
+number comes in on a port rather than as a parameter, so all 256 units are one
+parameterization: with a per-unit parameter instead, Verilator's hierarchical
+build (`make die-full`) has 256 distinct blocks to elaborate and takes more than
+ten minutes rather than three. The window
 is exactly as wide as the partition, so a unit cannot address another unit's
 partition at all: that is the hardware enforcement the spec asks for. The
 partitions start at `HBM_PART_BASE` (4 MB in simulation) so the clusters' job
