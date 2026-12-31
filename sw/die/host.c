@@ -74,6 +74,17 @@ int main(u64 hart) {
     puts_("host: instance in HBM: "); putdec(h.num_vars); puts_(" variables, "); putdec(h.num_clauses);
     puts_(" clauses, 2^"); putdec(chops); puts_(" partitions\n");
 
+    // per-unit clocks (spec 5.5): with CLKDIV_ODD set, every second unit runs at
+    // reference / (CLKDIV_ODD + 1), so the die runs with its units on different
+    // clocks. Written while the units are still held in reset.
+#ifndef CLKDIV_ODD
+#define CLKDIV_ODD 0
+#endif
+    if (CLKDIV_ODD) {
+        for (u64 u = 1; u < units; u += 2) wr(UCTL(u, U_CLKDIV), CLKDIV_ODD);
+        puts_("host: odd units clocked at the reference / "); putdec(CLKDIV_ODD + 1); putc_('\n');
+    }
+
     // 3. every unit's RAM, in one pass
     load_all_units(UNIT_RAM, unit_ctrl_bin, unit_ctrl_end);
     load_all_units(ARENA, worker_bin, worker_end);

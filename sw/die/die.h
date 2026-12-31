@@ -19,6 +19,7 @@ typedef short         i16;
 #define U_MBOX_FROM 0x20
 #define U_STATUS    0x28        // bit 0 running, bit 1 exited
 #define U_EXIT_VAL  0x30
+#define U_CLKDIV    0x38        // bits 7:0 clock divisor (reference / (d + 1)), bit 8 gate (spec 5.5)
 
 // die information
 #define I_NUM_UNITS 0x00

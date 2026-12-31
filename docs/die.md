@@ -79,6 +79,7 @@ Unit control window:
 | `0x20` | `MBOX_FROM`: the unit's `MBOX_OUT` (read only) |
 | `0x28` | `STATUS`: bit 0 running, bit 1 exited (the unit wrote its finisher) |
 | `0x30` | `EXIT_VAL`: the finisher's code |
+| `0x38` | `CLKDIV`: bits 7:0 the unit's clock divisor, bit 8 gate (below) |
 
 The die port is uncached and one doubleword per access, one access at a time
 per unit or cluster. The controller waiting for it holds its bus grant; the
@@ -170,14 +171,75 @@ down part way through it); run it locally or from the Actions tab
 (`.github/workflows/die-full.yml`). `die-lint` lints the die at the simulated shape and the mesh at 256
 units.
 
+## Per-unit clocks (spec 5.5)
+
+Every unit is its own clock domain. `rtl/die/unit_clock.sv` stands for the
+per-unit PLL, its clock mux and its gate cell: a unit runs at the die reference
+divided by `CLKDIV + 1`, or at the reference itself when `CLKDIV` is 0 (the
+default, so a die whose software never writes the register behaves exactly as
+before). `CLKDIV` is only taken while the unit is held in reset, so the source
+changes at reset release and the select is latched on the low phase of the
+reference; bit 8 gates the unit's clock where it stands, which freezes the unit
+and starts it again cleanly. A unit in reset is clocked by the reference, so the
+clusters load its RAM at full rate whatever divisor is set.
+
+`rtl/die/unit_port_cdc.sv` is the crossing between a unit and the mesh. The die
+port carries one transaction at a time, so it is a four-phase
+request/acknowledge handshake with two flops in each direction rather than a
+FIFO: the unit's request is latched there with its payload, the answer is taken
+for exactly one unit clock, and the next request waits until the die side has
+seen the request drop. It costs about four unit clocks plus four die clocks per
+access on top of the mesh and HBM latency; several outstanding transactions
+would need a real FIFO, as the spec says.
+
+`mtime` is the die's timebase (`die_mtime`), counted on the reference and fed to
+every unit (`MTIME_EXT`), so the units and the clusters agree on time whatever
+their core clocks are; writes to `mtime` inside a unit are then ignored.
+
+`make cdc-test` is the crossing on its own: a requester in the unit's clock
+issuing random reads and writes against a golden memory on the die side, which
+answers after a random delay, at four unit/die clock ratios. It catches the
+first version of this, which passed the request level straight through the
+synchronisers and so could hand a unit the answer to its previous access, at the
+eleventh access; in the die run that version made every unit read the instance
+wrongly and fail its checksum.
+
+`make die-gals` runs the whole end-to-end job with every second unit at half the
+reference (the host writes `CLKDIV` before the units are released).
+
+## The link to the BriansArch package (spec section 9)
+
+`rtl/die/pcie_link.sv` holds the root complex's registers, in the host cluster's
+map at `0x2000_0000` (the host cluster only, `HAS_PCIE`), a model of the link
+itself as a per-doubleword latency, and a model of the endpoint:
+
+| offset | register |
+|---|---|
+| `0x00` | `CTRL`: bit 0 link enable, bit 1 endpoint reset |
+| `0x08` | `STATUS`: bit 0 link up, bit 1 DMA busy, bit 2 DMA done (write 1 to clear), bits 15:8 lanes, bits 23:16 generation |
+| `0x10` | `MBOX_OUT`: a word for the endpoint |
+| `0x18` | `MBOX_IN`: the word the endpoint left (read only) |
+| `0x20` | `WIN_ADDR`: endpoint byte address for `WIN_DATA` |
+| `0x28` | `WIN_DATA`: one doubleword of endpoint memory through the link; `WIN_ADDR` advances by 8 |
+| `0x30`, `0x38`, `0x40` | `DMA_EP`, `DMA_HBM`, `DMA_LEN` |
+| `0x48` | `DMA_GO`: write 1 endpoint -> HBM, 2 HBM -> endpoint |
+
+The DMA engine has an edge port of the mesh of its own (the third, beside the
+two clusters), so its traffic reaches HBM the way the clusters' does.
+`make pcie-test` trains the link, runs the mailbox round trip, writes and reads
+endpoint memory through the window, DMAs a block each way against a model of HBM
+and checks that the engine will not start while the link is down. In silicon the
+controller and PHY are vendor IP and the endpoint is the other package, which has
+no endpoint of its own yet (README section 9).
+
 ## Not done here
 
 * The host and die controllers run bare metal; the spec's Linux on them (a
   distro on the host, StripperOS micro on the die controllers) is not booted.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* Per-unit clocks (spec 5.5): all units share one clock in simulation.
-* PCIe to the BriansArch package.
+* The host's Linux needs a driver for the link of section 9, and BriansChip
+  needs a PCIe endpoint of its own.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough
