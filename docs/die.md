@@ -153,7 +153,9 @@ the unit is verilated once at full size and instantiated 256 times. It covers
 69,909 cores (65,536 workers, 4,352 unit controllers, 17 die controllers, 4
 host harts), the 16 x 16 mesh with 4 MB mega-lane caches and 4 HBM stacks,
 in about 3 minutes and 8 GB, with no warnings in the die, mesh, unit, lane or
-worker RTL. `die-lint` lints the die at the simulated shape and the mesh at 256
+worker RTL. It is not part of the push CI (GitHub's hosted runner was shut
+down part way through it); run it locally or from the Actions tab
+(`.github/workflows/die-full.yml`). `die-lint` lints the die at the simulated shape and the mesh at 256
 units.
 
 ## Not done here

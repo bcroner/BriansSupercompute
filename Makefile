@@ -224,7 +224,7 @@ die-lint:
 # The full die by parameter: 256 units x (17 controllers + 16 lanes x 16 workers), 4 host
 # harts, 17 die controllers = 69,909 cores, verilated with -Wall. The unit is a Verilator
 # hierarchical block, verilated once (a flat lint needs about 2.5 GB per unit: some 700 GB).
-# About 3 minutes and 8 GB. On Debian/Ubuntu's verilator package, hierarchical mode looks
+# About 3 minutes and 8 GB (not in the push CI: .github/workflows/die-full.yml runs it by hand). On Debian/Ubuntu's verilator package, hierarchical mode looks
 # for /usr/share/verilator/verilator_bin: sudo ln -s /usr/bin/verilator_bin /usr/share/verilator/
 die-full:
 	@rm -rf obj_die_full

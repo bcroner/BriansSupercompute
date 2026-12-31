@@ -41,5 +41,3 @@ jobs:
         run: make die-lint
       - name: Die end to end, 4 units in 2 mega-lanes - host, die controllers, units, 128 workers run getfactors 3SAT
         run: make die-getfactors
-      - name: Full 256-unit die (69,909 cores) verilated with -Wall, unit as a hierarchical block
-        run: sudo ln -sf /usr/bin/verilator_bin /usr/share/verilator/verilator_bin && make die-full
