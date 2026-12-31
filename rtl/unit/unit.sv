@@ -21,6 +21,12 @@
 //   * PLIC at 0x0C00_0000: source 1 the UART, source 2 + k lane k's doorbell.
 //   * 16550 UART at 0x1000_0000 (the host console in simulation), a test
 //     finisher at 0x0010_0000 and an optional tohost word, as in BriansRISCV.
+//   * Die port: [EXT_BASE, EXT_BASE + EXT_BYTES) = 0x40_0000_0000 - 0x7F_FFFF_FFFF
+//     goes off the unit (docs/die.md): the die's HBM through the mega-lane
+//     cache, the unit's mailbox. Uncached, one doubleword per access, one at a
+//     time per unit; the controller waiting for it holds its grant, the others
+//     use the bus meanwhile. AMOs there are not supported (they read 0, write
+//     nothing). Lanes cannot reach it: controllers move data in and out.
 //
 // Derived from BriansRISCV's riscv_quad_cluster.sv (see rtl/controller/VENDOR.md).
 /* verilator lint_off UNUSEDSIGNAL */
@@ -39,10 +45,12 @@ module unit
     parameter logic [63:0] RAM_BYTES = 64'h0080_0000,   // 8 MB
     parameter logic [63:0] HBM_BASE  = 64'h1_0000_0000,
 `ifdef UNIT_HBM_MB
-    parameter logic [63:0] HBM_BYTES = 64'(`UNIT_HBM_MB) << 20
+    parameter logic [63:0] HBM_BYTES = 64'(`UNIT_HBM_MB) << 20,
 `else
-    parameter logic [63:0] HBM_BYTES = 64'h1000_0000    // 256 MB
+    parameter logic [63:0] HBM_BYTES = 64'h1000_0000,   // 256 MB
 `endif
+    parameter logic [63:0] EXT_BASE  = 64'h40_0000_0000,
+    parameter logic [63:0] EXT_BYTES = 64'h40_0000_0000
 )(
     input  logic                    clk,
     input  logic                    rst_n,
@@ -69,8 +77,19 @@ module unit
     output logic [16*NL-1:0]        worker_retire_o,
     output logic [NL:0]             core_stall_o,
     output logic [DECODE_WIDTH-1:0] commit_valid_o  [NL+1],
-    output logic [63:0]             minstret_o      [NL+1]
+    output logic [63:0]             minstret_o      [NL+1],
+    // die port: held until ext_ready_i; ext_rdata_i is valid with it
+    output logic                    ext_req_o,
+    output logic                    ext_we_o,
+    output logic [63:0]             ext_addr_o,
+    output logic [63:0]             ext_wdata_o,
+    output logic [7:0]              ext_wmask_o,
+    input  logic                    ext_ready_i,
+    input  logic [63:0]             ext_rdata_i
 );
+`ifdef UNIT_HIER_BLOCK
+    /*verilator hier_block*/        // make die-full: the unit is verilated once, not 256 times
+`endif
     localparam int unsigned NUM_CORES = NL + 1;
     localparam int unsigned RAM_WORDS = 32'(RAM_BYTES / 8);
     localparam int unsigned MEM_WORDS = RAM_WORDS + 32'(HBM_BYTES / 8);
@@ -89,8 +108,8 @@ module unit
     initial for (int i = 0; i < MEM_WORDS; i++) mem[i] = '0;
 `endif
 
-    // "RAM" below means memory: the 8 MB unit RAM or the HBM partition (behavioral here;
-    // on the die it is reached through the mega-lane, step 5)
+    // "RAM" below means memory: the 8 MB unit RAM or the HBM partition (both behavioral
+    // here; the die's shared HBM is on the die port)
     function automatic logic in_ram(input logic [63:0] a);
         return (a >= RAM_BASE && a < RAM_BASE + RAM_BYTES) || (a >= HBM_BASE && a < HBM_BASE + HBM_BYTES);
     endfunction
@@ -103,6 +122,10 @@ module unit
         end
         off = a - RAM_BASE;
         return off[MB+2:3];
+    endfunction
+
+    function automatic logic in_ext(input logic [63:0] a);
+        return a >= EXT_BASE && a < EXT_BASE + EXT_BYTES;
     endfunction
 
     function automatic logic lane_sel(input logic [63:0] a, input int unsigned k);
@@ -136,11 +159,11 @@ module unit
     logic                 any;                      // a tile is granted
     logic [63:0]          ga;                       // its address
 
-    genvar c;
+    genvar gt;
     generate
-        for (c = 0; c < NUM_CORES; c++) begin : gen_tile
+        for (gt = 0; gt < NUM_CORES; gt++) begin : gen_tile
             riscv_soc_tile #(
-                .CORE_HART_ID(8'(c)),
+                .CORE_HART_ID(8'(gt)),
                 .RAM_BASE    (RAM_BASE),
                 .RAM_BYTES   (RAM_BYTES),
                 .MEM2_BASE   (HBM_BASE),
@@ -148,33 +171,33 @@ module unit
             ) u_tile (
                 .clk           (clk),
                 .rst_n         (rst_n),
-                .imem_addr_o   (imem_addr[c]),
-                .imem_rdata_i  (imem_rdata[c]),
-                .imem2_addr_o  (imem2_addr[c]),
-                .imem2_rdata_i (imem2_rdata[c]),
-                .bus_req_o     (t_req[c]),
-                .bus_we_o      (t_we[c]),
-                .bus_line_o    (t_line[c]),
-                .bus_amo_o     (t_amo[c]),
-                .bus_amo_f5_o  (t_amo_f5[c]),
-                .bus_addr_o    (t_addr[c]),
-                .bus_wdata_o   (t_wdata[c]),
-                .bus_wmask_o   (t_wmask[c]),
-                .bus_gnt_i     (t_gnt[c]),
+                .imem_addr_o   (imem_addr[gt]),
+                .imem_rdata_i  (imem_rdata[gt]),
+                .imem2_addr_o  (imem2_addr[gt]),
+                .imem2_rdata_i (imem2_rdata[gt]),
+                .bus_req_o     (t_req[gt]),
+                .bus_we_o      (t_we[gt]),
+                .bus_line_o    (t_line[gt]),
+                .bus_amo_o     (t_amo[gt]),
+                .bus_amo_f5_o  (t_amo_f5[gt]),
+                .bus_addr_o    (t_addr[gt]),
+                .bus_wdata_o   (t_wdata[gt]),
+                .bus_wmask_o   (t_wmask[gt]),
+                .bus_gnt_i     (t_gnt[gt]),
                 .bus_rdata_i   (bus_rdata),
                 .bus_rline_i   (bus_rline),
                 .snoop_valid_i (snoop_valid),
                 .snoop_addr_i  (snoop_addr),
                 .snoop_wdata_i (snoop_wdata),
                 .snoop_wmask_i (snoop_wmask),
-                .irq_msip_i    (msip[c]),
-                .irq_mtip_i    (mtime >= mtimecmp[c]),
-                .irq_meip_i    (meip[c]),
-                .irq_seip_i    (seip[c]),
+                .irq_msip_i    (msip[gt]),
+                .irq_mtip_i    (mtime >= mtimecmp[gt]),
+                .irq_meip_i    (meip[gt]),
+                .irq_seip_i    (seip[gt]),
                 .mtime_i       (mtime),
-                .core_stall_o  (core_stall_o[c]),
-                .commit_valid_o(commit_valid_o[c]),
-                .minstret_o    (minstret_o[c])
+                .core_stall_o  (core_stall_o[gt]),
+                .commit_valid_o(commit_valid_o[gt]),
+                .minstret_o    (minstret_o[gt])
             );
         end
     endgenerate
@@ -296,23 +319,90 @@ module unit
     end
 
     // ---------------- bus arbitration (none while a lane line is written) ----------------
+    //
+    // A die-port access: when the round robin picks it, it is sent out instead
+    // of granted (X_WAIT); the bus serves the other tiles meanwhile, except
+    // other die-port accesses. When the answer is back (X_DONE) the waiting tile
+    // is granted first, with the answer on bus_rdata.
+
+    typedef enum logic [1:0] { X_IDLE, X_WAIT, X_DONE } xst_t;
+    xst_t          xst;
+    logic [CB-1:0] x_core;
+    logic [63:0]   x_addr, x_wdata, x_rdata;
+    logic          x_we;
+    logic [7:0]    x_wmask;
+    logic          x_start;                     // the round robin picked a die-port access this cycle
+    logic          x_done_gnt;                  // the waiting tile is granted this cycle
 
     always_comb begin
-        any = 1'b0;
-        g   = rr;
+        any        = 1'b0;
+        g          = rr;
+        x_start    = 1'b0;
+        x_done_gnt = 1'b0;
         if (pst != P_WRITE) begin
-            for (int i = 0; i < NUM_CORES; i++) begin
-                int unsigned k;
-                k = (int'(rr) + i) % NUM_CORES;
-                if (!any && t_req[k]) begin
-                    any = 1'b1;
-                    g   = CB'(k);
+            if (xst == X_DONE && t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we) begin
+                any        = 1'b1;
+                g          = x_core;
+                x_done_gnt = 1'b1;
+            end else begin
+                for (int i = 0; i < NUM_CORES; i++) begin
+                    int unsigned k;
+                    logic        ext;
+                    k   = (int'(rr) + i) % NUM_CORES;
+                    ext = in_ext(t_addr[k]) && !t_amo[k];
+                    if (!any && !x_start && t_req[k] && !(ext && xst != X_IDLE)) begin
+                        if (ext) begin
+                            x_start = 1'b1;
+                            g       = CB'(k);
+                        end else begin
+                            any = 1'b1;
+                            g   = CB'(k);
+                        end
+                    end
                 end
             end
         end
         t_gnt = '0;
         if (any) t_gnt[g] = 1'b1;
     end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            xst     <= X_IDLE;
+            x_core  <= '0;
+            x_addr  <= '0;
+            x_wdata <= '0;
+            x_wmask <= '0;
+            x_we    <= 1'b0;
+            x_rdata <= '0;
+        end else begin
+            case (xst)
+                X_IDLE: if (x_start) begin
+                    xst     <= X_WAIT;
+                    x_core  <= g;
+                    x_addr  <= t_addr[g];
+                    x_we    <= t_we[g];
+                    x_wdata <= t_wdata[g];
+                    x_wmask <= t_wmask[g];
+                end
+                X_WAIT: if (ext_ready_i) begin
+                    xst     <= X_DONE;
+                    x_rdata <= ext_rdata_i;
+                end
+                // the tile takes the answer; if it no longer asks (it cannot for
+                // a load or store at its ROB head) the answer is dropped
+                X_DONE: if (x_done_gnt || !(t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we))
+                    xst <= X_IDLE;
+                default: xst <= X_IDLE;
+            endcase
+        end
+    end
+
+    assign ext_req_o   = xst == X_WAIT;
+    assign ext_we_o    = x_we;
+    assign ext_addr_o  = x_addr;
+    assign ext_wdata_o = x_wdata;
+    assign ext_wmask_o = x_wmask;
 
     assign ga = t_addr[g];
 
@@ -433,7 +523,7 @@ module unit
     end
 
     always_comb begin
-        bus_rdata = in_ram(ga) ? mem[widx(ga)] : mmio_read(ga);
+        bus_rdata = in_ram(ga) ? mem[widx(ga)] : in_ext(ga) ? (x_done_gnt ? x_rdata : 64'd0) : mmio_read(ga);
         if (t_amo[g] && t_amo_f5[g] == AMO_SC)
             bus_rdata = {63'd0, sc_fail} << {(t_wmask[g] != 8'hFF) & t_wmask[g][4], 5'd0};
         for (int w = 0; w < 8; w++) begin

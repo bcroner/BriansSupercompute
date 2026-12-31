@@ -8,6 +8,12 @@
 #                       bus wait states and interrupts (RANDOM_N programs)
 #   make test           everything above
 #
+#   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
+#   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
+#   make die-lint       the die RTL, -Wall
+#   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
+#   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
+#
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
 
 RVGCC   ?= riscv64-unknown-elf-gcc
@@ -185,25 +191,58 @@ unit-linux-full:
 	  '+input=grep -c ^processor /proc/cpuinfo; free; lanerun 16 0 & lanerun 16 1 & lanerun 16 2 & lanerun 16 3 & lanerun 16 4 & lanerun 16 5 & lanerun 16 6 & lanerun 16 7 & lanerun 16 8 & lanerun 16 9 & lanerun 16 10 & lanerun 16 11 & lanerun 16 12 & lanerun 16 13 & lanerun 16 14 & lanerun 16 15 & wait; lanerun 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42' 2>&1 | tee build/unit16-linux.log
 
-# ---------------------------------------------------------------- die mesh (step 5)
-NUM_UNITS ?= 2
-DIE_RTL := $(UNIT_RTL) rtl/mesh/megalane_mesh.sv rtl/die/brians_supercompute_die.sv
-DSIM := obj_die$(NUM_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
+# ---------------------------------------------------------------- die (step 5)
+# The die: units, mega-lane caches and HBM (rtl/mesh, rtl/die/hbm3.sv), the host and
+# die-controller clusters (rtl/die/die_cluster.sv), unit control windows (docs/die.md).
+NUM_UNITS   ?= 4
+ROW_UNITS   ?= 2
+HOST_HARTS  ?= 1
+DCTRL_HARTS ?= 3
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/brians_supercompute_die.sv
+DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
+DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
+# Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
+# ports against a golden memory, with 4-line slices so lines are evicted all the time,
+# then a flush of everything and a full HBM read-back (tb/tb_mesh.cpp)
+MESH_CFGS := 4:2 8:4 16:16
+mesh-test:
+	@for c in $(MESH_CFGS); do n=$${c%:*}; r=$${c#*:}; \
+	  verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal --top-module megalane_mesh --Mdir obj_mesh_$$n_$$r \
+	    -GNUM_UNITS=$$n -GROW_UNITS=$$r -GSLICE_LINES=4 -GHBM_SIM_MB=4 -CFLAGS "-O2 -std=c++17 -DNU=$$n -DRUNITS=$$r" \
+	    rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv $(CURDIR)/tb/tb_mesh.cpp > obj_mesh.log 2>&1 || { tail -20 obj_mesh.log; exit 1; }; \
+	  for s in 1 2 3; do obj_mesh_$$n_$$r/Vmegalane_mesh +seed=$$s +ops=20000 | tail -2 | tr '\n' ' '; echo; \
+	    obj_mesh_$$n_$$r/Vmegalane_mesh +seed=$$s +ops=20000 > /dev/null || exit 1; done; done
+
+# -Wall lint of the die RTL: at the simulated shape, and the mesh at 256 units (16 x 16)
 die-lint:
-	@verilator --lint-only -Wall -Wno-fatal -GNUM_UNITS=256 +define+UNIT_LANES=16 $(CTRL_VFLAGS) --top-module brians_supercompute_die $(DIE_RTL) 2>&1 | \
+	@verilator --lint-only -Wall -Wno-fatal +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) --top-module brians_supercompute_die $(DIE_RTL) 2>&1 | \
 	  grep -E "^%(Warning|Error)" | grep -E "rtl/(die|mesh|unit|lane|worker)/|%Error" ; test $$? -eq 1
-	@echo "die-lint: 256-unit (65,536-worker) die, mesh, unit, lane and worker RTL clean"
+	@verilator --lint-only -Wall --top-module megalane_mesh -GNUM_UNITS=256 rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv
+	@echo "die-lint: die RTL clean at $(NUM_UNITS) units; mesh clean at 256 units (16 mega-lanes of 16)"
 
-getfactors-sw:
-	$(MAKE) -C sw/unit/getfactors UNIT_LANES=$(UNIT_LANES)
+# The full die by parameter: 256 units x (17 controllers + 16 lanes x 16 workers), 4 host
+# harts, 17 die controllers = 69,909 cores, verilated with -Wall. The unit is a Verilator
+# hierarchical block, verilated once (a flat lint needs about 2.5 GB per unit: some 700 GB).
+# About 3 minutes and 8 GB. On Debian/Ubuntu's verilator package, hierarchical mode looks
+# for /usr/share/verilator/verilator_bin: sudo ln -s /usr/bin/verilator_bin /usr/share/verilator/
+die-full:
+	@rm -rf obj_die_full
+	@verilator --cc --hierarchical -Wall -Wno-fatal -Wno-UNOPTFLAT -Wno-DECLFILENAME --Mdir obj_die_full $(CTRL_VFLAGS) \
+	  +define+UNIT_HIER_BLOCK +define+UNIT_LANES=16 +define+DIE_UNITS=256 --top-module brians_supercompute_die $(DIE_RTL) > obj_die_full.log 2>&1 \
+	  || { grep -m20 "%Error" obj_die_full.log; exit 1; }
+	@grep -E "^%(Warning|Error)" obj_die_full.log | grep -E "rtl/(die|mesh|unit|lane|worker)/" ; test $$? -eq 1
+	@echo "die-full: 256-unit die (65,536 workers, 4,352 unit controllers, 17 die controllers, 4 host harts) verilates clean"
 
-$(DSIM): $(DIE_RTL) tb/tb_die_sat3.cpp tb/elf.hpp
-	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_die$(NUM_UNITS)_l$(UNIT_LANES) \
-	  +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) $(CTRL_VFLAGS) \
-	  -GNUM_UNITS=$(NUM_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GUNIT_HBM_MB=$(UNIT_HBM_MB) \
-	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die_sat3.cpp \
-	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS) -DUNIT_LANES=$(UNIT_LANES)"
+die-sw:
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)
 
-die-sat3: $(DSIM) getfactors-sw
-	$(DSIM)
+$(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir $(dir $(DSIM)) \
+	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) \
+	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
+
+# End to end on the die (tb/tb_die.cpp): host -> die controllers -> units -> workers -> back
+die-getfactors: $(DSIM) die-sw
+	$(DSIM) +maxcycles=40000000

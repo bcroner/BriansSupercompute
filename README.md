@@ -2,9 +2,12 @@
 
 A 65,536-worker RISC-V die built to run the [getfactors](https://github.com/bcroner/getfactors) 3SAT solver, paired on one board with a [BriansArch](https://github.com/bcroner/BriansArch) accelerator die ([BriansChip](https://github.com/bcroner/BriansChip)).
 
-Status: **specification draft**. No RTL yet. Every size, area and power figure
-here is an estimate from structure, not from synthesis, and should be treated
-as good to about +-50% (logic) or +-20% (SRAM).
+Status: **RTL in simulation, all five build-plan steps done** (section 11): worker,
+lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
+3SAT run from the host through the die controllers to the workers
+([`docs/die.md`](docs/die.md)). Every size, area and power figure here is still
+an estimate from structure, not from synthesis, and should be treated as good to
+about +-50% (logic) or +-20% (SRAM).
 
 ## 1. Scope
 
@@ -267,13 +270,18 @@ same 16 + 1 pattern used for lanes and units, one level up:
 
 | address | what |
 |---|---|
-| `0x0000_1000` | boot ROM |
-| `0x0200_0000` | ACLINT |
-| `0x0C00_0000` | PLIC |
+| `0x0200_0000` | CLINT |
 | `0x1000_0000` | UART (16550-compatible) |
-| `0x2000_0000` | PCIe controller registers |
-| `0x8000_0000` | HBM, 64 GB |
-| `0x100_0000_0000 + (u << 32)` | unit u's window: its RAM, mailbox, lane registers, reset and clock control |
+| `0x2000_0000` | PCIe controller registers (not built yet) |
+| `0x8000_0000` | the cluster's own RAM |
+| `0x40_0000_0000` | HBM, 64 GB, straight (no mega-lane cache) |
+| `0x100_0000_0000 + (u << 32)` | unit u's control window: reset, RAM loading, mailbox, status |
+| `0x200_0000_0000` | the same, broadcast to every unit |
+| `0x300_0000_0000` | die information (unit, lane and hart counts) |
+
+Units reach HBM through their mega-lane cache at `0x40_0000_0000` and their
+mailbox at `0x7F_0000_0000`. As built, with every register:
+[`docs/die.md`](docs/die.md).
 
 ## 7. Software
 
@@ -339,6 +347,12 @@ threads, no heap beyond a fixed arena, `rv64imac` soft-float, though the
 solver uses no floating point). Die controllers split the search space across
 mega-lanes, unit controllers split it across lanes, and the first worker to
 find a satisfying assignment reports it upward and the rest are stopped.
+
+As built ([`docs/die.md`](docs/die.md)): the host puts the instance in HBM and
+loads every unit, die controllers hand partitions to the units of their
+mega-lanes, and each worker sweeps its partition of Z. The worker is still a
+brute-force sweep of its partition, not a port of the getfactors solver core,
+and other units are not yet stopped early.
 
 ### 7.5 Host Linux
 
@@ -410,7 +424,18 @@ activity.
    (jobs in RAM and in HBM) pass at 2, 4 and 16 lanes (the full unit: 17
    controllers, 256 workers), and the full unit is lint clean.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
-   parameter.
+   parameter. **Done**: [`docs/die.md`](docs/die.md). Write-back, line-interleaved
+   mega-lane caches over 4 HBM stacks, the host and die-controller clusters on the
+   mesh edge, and per-unit control windows. `make die-getfactors`: the host loads 4
+   units (2 mega-lanes) and the instance, the die controllers hand out partitions,
+   the units read the instance through their mega-lane caches and 128 workers find
+   and return a witness that the host checks. `make mesh-test`: random traffic
+   against a golden memory. `make die-full`: the full 256-unit die (69,909 cores)
+   verilates clean with `-Wall`.
+
+Next: a freestanding port of the getfactors solver core for the workers (7.4),
+Linux on the host and die controllers, the unit's private HBM partition over the
+mega-lane, per-unit clocks, and the PCIe link to BriansArch.
 
 ## Sources
 
