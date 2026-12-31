@@ -52,8 +52,11 @@ module brians_supercompute_die
     parameter int unsigned ROW_UNITS      = 16,
     parameter int unsigned HOST_HARTS     = 4,
     parameter int unsigned DCTRL_HARTS    = 17,
-    parameter logic [63:0] HOST_RAM_BYTES = 64'h0010_0000,
-    parameter logic [63:0] DCTRL_RAM_BYTES = 64'h0004_0000,
+    // RAM for the clusters: enough for the spec's Linux on them (a distro on the
+    // host, a StripperOS micro profile on the die controllers). Bare-metal runs
+    // use a fraction of it.
+    parameter logic [63:0] HOST_RAM_BYTES = 64'h0200_0000,     // 32 MB
+    parameter logic [63:0] DCTRL_RAM_BYTES = 64'h0100_0000,    // 16 MB
     parameter int unsigned ML_SLICE_LINES = 2048,   // 256 KB per unit, 4 MB per mega-lane
     parameter int unsigned HBM_LAT        = 24,
     // Each unit's private HBM partition (spec 5.3): UNIT_HBM_MB of the die's HBM,
@@ -78,8 +81,15 @@ module brians_supercompute_die
     output logic [63:0]           host_exit_val_o,
     output logic                  host_uart_valid_o,
     output logic [7:0]            host_uart_data_o,
+    // console input for the clusters' Linux
+    input  logic                  host_uart_rx_valid_i,
+    input  logic [7:0]            host_uart_rx_data_i,
+    output logic                  host_uart_rx_ready_o,
     output logic                  dctrl_uart_valid_o,
     output logic [7:0]            dctrl_uart_data_o,
+    input  logic                  dctrl_uart_rx_valid_i,
+    input  logic [7:0]            dctrl_uart_rx_data_i,
+    output logic                  dctrl_uart_rx_ready_o,
     output logic [NUM_UNITS-1:0]  unit_uart_valid_o,
     output logic [7:0]            unit_uart_data_o [NUM_UNITS],
     output logic [NUM_UNITS-1:0]  unit_running_o,
@@ -524,6 +534,8 @@ module brians_supercompute_die
         .tohost_addr_i(host_tohost_addr_i),
         .exit_valid_o(host_exit_valid_o), .exit_val_o(host_exit_val_o),
         .uart_tx_valid_o(host_uart_valid_o), .uart_tx_data_o(host_uart_data_o),
+        .uart_rx_valid_i(host_uart_rx_valid_i), .uart_rx_data_i(host_uart_rx_data_i),
+        .uart_rx_ready_o(host_uart_rx_ready_o),
         .ext_req_o(cx_req[0]), .ext_we_o(cx_we[0]), .ext_addr_o(cx_addr[0]), .ext_wdata_o(cx_wdata[0]),
         .ext_wmask_o(cx_wmask[0]), .ext_ready_i(cx_ready[0]), .ext_rdata_i(cx_rdata[0])
     );
@@ -534,6 +546,8 @@ module brians_supercompute_die
         .tohost_addr_i(64'd0),
         .exit_valid_o(dctrl_exit_unused), .exit_val_o(dctrl_exit_val_unused),
         .uart_tx_valid_o(dctrl_uart_valid_o), .uart_tx_data_o(dctrl_uart_data_o),
+        .uart_rx_valid_i(dctrl_uart_rx_valid_i), .uart_rx_data_i(dctrl_uart_rx_data_i),
+        .uart_rx_ready_o(dctrl_uart_rx_ready_o),
         .ext_req_o(cx_req[1]), .ext_we_o(cx_we[1]), .ext_addr_o(cx_addr[1]), .ext_wdata_o(cx_wdata[1]),
         .ext_wmask_o(cx_wmask[1]), .ext_ready_i(cx_ready[1]), .ext_rdata_i(cx_rdata[1])
     );

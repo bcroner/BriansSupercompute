@@ -5,15 +5,17 @@
 //   * NH tiles (RV64GC, M/S/U, Sv39, write-through L1D) on one round-robin bus,
 //     as in a unit: stores broadcast to every L1D, atomics done in the bus.
 //   * RAM, RAM_BYTES at 0x8000_0000 (behavioral; preloaded before reset).
-//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000, finisher 0x0010_0000 and an
-//     optional tohost word.
+//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000 (with console input), PLIC
+//     0x0C00_0000 (source 1 the UART), finisher 0x0010_0000 and an optional
+//     tohost word -- what Linux needs on top of the harts and RAM.
 //   * PCIe root-complex registers at 0x2000_0000 (4 KB) on the host cluster
 //     (HAS_PCIE), routed off the cluster like the die port.
 //   * Die port: every address from EXT_BASE (0x40_0000_0000) up goes to the die
 //     fabric (docs/die.md: HBM, unit control windows, die information),
 //     uncached, one doubleword at a time, the waiting tile holding its grant.
 //
-// Bare metal in simulation; the spec's Linux on these clusters is not run here.
+// Runs bare metal or Linux (docs/die.md: the host cluster a distro, the
+// die-controller cluster a StripperOS micro profile).
 /* verilator lint_off UNUSEDSIGNAL */
 /* verilator lint_off LATCH */
 module die_cluster
@@ -36,6 +38,9 @@ module die_cluster
     output logic [63:0] exit_val_o,
     output logic        uart_tx_valid_o,
     output logic [7:0]  uart_tx_data_o,
+    input  logic        uart_rx_valid_i,
+    input  logic [7:0]  uart_rx_data_i,
+    output logic        uart_rx_ready_o,
     output logic        ext_req_o,
     output logic        ext_we_o,
     output logic [63:0] ext_addr_o,
@@ -50,6 +55,7 @@ module die_cluster
     localparam logic [63:0] CLINT     = 64'h0200_0000;
     localparam logic [63:0] UART      = 64'h1000_0000;
     localparam logic [63:0] FINISHER  = 64'h0010_0000;
+    localparam logic [63:0] PLIC      = 64'h0C00_0000;
 
     logic [63:0] mem [RAM_WORDS];
 `ifndef SYNTHESIS
@@ -92,7 +98,8 @@ module die_cluster
     logic [63:0]     mtimecmp [NH];
     logic [63:0]     mtime;
     logic            uart_irq;
-    logic [63:0]     uart_rdata;
+    logic [63:0]     uart_rdata, plic_rdata;
+    logic [NH-1:0]   meip, seip;
     logic [CB-1:0]   rr, g;
     logic            any;
     logic [63:0]     ga;
@@ -133,8 +140,8 @@ module die_cluster
                 .snoop_wmask_i (snoop_wmask),
                 .irq_msip_i    (msip[gt]),
                 .irq_mtip_i    (mtime >= mtimecmp[gt]),
-                .irq_meip_i    (1'b0),
-                .irq_seip_i    (1'b0),
+                .irq_meip_i    (meip[gt]),
+                .irq_seip_i    (seip[gt]),
                 .mtime_i       (mtime),
                 .core_stall_o  (stall_unused),
                 .commit_valid_o(cv_unused),
@@ -230,16 +237,31 @@ module die_cluster
             end
         end else if (a >= UART && a < UART + 64'h100 && a[7:3] == 5'd0) begin
             r = uart_rdata;
+        end else if (a >= PLIC && a < PLIC + 64'h400_0000) begin
+            r = plic_rdata;
         end
         return r;
     endfunction
 
     wire uart_sel = any && !t_line[g] && ga >= UART && ga < UART + 64'h8;
-    logic uart_rx_ready_unused;
+    wire plic_sel = any && !t_line[g] && ga >= PLIC && ga < PLIC + 64'h400_0000;
+
+    logic [31:1] plic_src;
+    always_comb begin
+        plic_src    = '0;
+        plic_src[1] = uart_irq;                 // the console, as in a unit
+    end
+
+    plic #(.NSRC(31), .NHART(NH)) u_plic (
+        .clk(clk), .rst_n(rst_n), .req_i(plic_sel), .we_i(t_we[g]), .off_i(ga[25:0]),
+        .wdata_i(t_wdata[g]), .mask_i(t_wmask[g]), .rdata_o(plic_rdata),
+        .src_i(plic_src), .meip_o(meip), .seip_o(seip)
+    );
+
     uart16550 u_uart (
         .clk(clk), .rst_n(rst_n), .req_i(uart_sel), .we_i(t_we[g]), .wdata_i(t_wdata[g]), .mask_i(t_wmask[g]),
         .rdata_o(uart_rdata), .irq_o(uart_irq), .tx_valid_o(uart_tx_valid_o), .tx_data_o(uart_tx_data_o),
-        .rx_valid_i(1'b0), .rx_data_i(8'd0), .rx_ready_o(uart_rx_ready_unused)
+        .rx_valid_i(uart_rx_valid_i), .rx_data_i(uart_rx_data_i), .rx_ready_o(uart_rx_ready_o)
     );
 
     // ---------------- atomics ----------------
