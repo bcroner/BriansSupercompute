@@ -24,6 +24,7 @@
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    setvbuf(stdout, nullptr, _IOLBF, 0);         // the Linux run takes most of an hour: show it as it goes
     std::string dir = "build/die";
     uint64_t maxcycles = 20000000;
     bool verbose = false;

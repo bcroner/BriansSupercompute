@@ -74,6 +74,13 @@ print(f"""/dts-v1/;
         reg = <0x0 0x80000000 0x0 0x{ram:08x}>;
     }};
 
+    poweroff {{
+        compatible = "syscon-poweroff";
+        regmap = <&finisher>;
+        offset = <0>;
+        value = <0x5555>;
+    }};
+
     soc {{
         #address-cells = <2>;
         #size-cells = <2>;
@@ -107,8 +114,8 @@ print(f"""/dts-v1/;
             interrupts-extended = <{' '.join(plic)}>;
         }};
 
-        finisher@100000 {{
-            compatible = "sifive,test0";
+        finisher: finisher@100000 {{
+            compatible = "sifive,test0", "syscon";
             reg = <0x0 0x00100000 0x0 0x1000>;
         }};
 

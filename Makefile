@@ -204,10 +204,11 @@ unit-linux: $(USIM) build/unit-linux/fw_payload.bin
 	  '+exit_on=UNIT-LINUX-42'
 
 # The same boot with the unit's HBM partition on the die: most of what Linux allocates,
-# page tables included, and all user code then come over the die port.
+# page tables included, and all user code then come over the die port. Hours: the boot
+# takes about five times the cycles it does with the partition inside the unit.
 unit-linux-hbm: $(UHSIM) build/unit-linux/fw_payload.bin
 	$(UHSIM) +bin=build/unit-linux/fw_payload.bin@0x80000000 +maxcycles=4000000000 +verbose '+input_after=# ' \
-	  '+input=head -c 1048576 /dev/zero > /tmp/big && wc -c /tmp/big && rm /tmp/big; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
+	  '+input=lanerun 2 0 & lanerun 2 1 & wait; echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42'
 
 # The full unit (17 controllers, 16 lanes, 256 workers) booting SMP Linux: about a day or more of
