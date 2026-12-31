@@ -74,6 +74,17 @@ int main(u64 hart) {
     puts_("host: instance in HBM: "); putdec(h.num_vars); puts_(" variables, "); putdec(h.num_clauses);
     puts_(" clauses, 2^"); putdec(chops); puts_(" partitions\n");
 
+    // per-unit clocks (spec 5.5): with CLKDIV_ODD set, every second unit runs at
+    // reference / (CLKDIV_ODD + 1), so the die runs with its units on different
+    // clocks. Written while the units are still held in reset.
+#ifndef CLKDIV_ODD
+#define CLKDIV_ODD 0
+#endif
+    if (CLKDIV_ODD) {
+        for (u64 u = 1; u < units; u += 2) wr(UCTL(u, U_CLKDIV), CLKDIV_ODD);
+        puts_("host: odd units clocked at the reference / "); putdec(CLKDIV_ODD + 1); putc_('\n');
+    }
+
     // 3. every unit's RAM, in one pass
     load_all_units(UNIT_RAM, unit_ctrl_bin, unit_ctrl_end);
     load_all_units(ARENA, worker_bin, worker_end);
@@ -105,6 +116,25 @@ int main(u64 hart) {
             bad++;
         }
     }
+    // every unit's own HBM partition (spec 5.3): each wrote its signature there
+    // through its mega-lane cache and flushed it out, so the host sees it in HBM
+    // at that unit's partition and nowhere else
+    u64 pbase = rd(INFO(I_HBM_PART)), psize = rd(INFO(I_HBM_PSZ)), parts = 0;
+    for (u64 u = 0; u < units; u++) {
+        // a unit held in reset once the witness was in never got that far
+        if (rd(HBM_WIN + J_STOPPED + 8 * u)) continue;
+        u64 want = 0xC0FFEE00UL + u, got = rd(HBM_WIN + pbase + u * psize);
+        if (got != want) {
+            puts_("host: unit "); putdec(u); puts_(" partition holds "); puthex(got);
+            puts_(" not "); puthex(want); putc_('\n');
+            bad++;
+        } else {
+            parts++;
+        }
+    }
+    puts_("host: "); putdec(parts); puts_(" HBM partitions of ");
+    putdec(psize >> 20); puts_(" MB each from "); puthex(pbase); puts_(" carry their own unit's signature\n");
+
     puts_("host: "); putdec(reported_sat); puts_(" of "); putdec(units); puts_(" units found a satisfying assignment");
     if (stopped) { puts_(", "); putdec(stopped); puts_(" held in reset once the witness was in"); }
     putc_('\n');

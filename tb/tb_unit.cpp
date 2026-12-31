@@ -16,11 +16,24 @@
 #include <string>
 #include <vector>
 
+#include <map>
+
 #include "Vunit.h"
 #include "brv_harness.hpp"
 
 #ifndef UNIT_LANES
 #define UNIT_LANES 2
+#endif
+
+#ifdef UNIT_HBM_VIA_DIE
+// The unit's HBM partition is on the die (spec 5.3): the unit reaches it over
+// its die port, so this testbench stands in for the mega-lane cache and the
+// HBM behind it. Everything the unit writes there is also given to the
+// controllers' model, because a lane's line write-back no longer passes
+// through the unit's bus where the model picks those up.
+static constexpr uint64_t HBM_WIN_BASE = 0x100000000ull;
+static constexpr uint64_t EXT_BASE     = 0x4000000000ull;
+static constexpr uint64_t HBM_DIE_OFF  = 0;      // one unit here, so partition 0
 #endif
 
 int main(int argc, char** argv) {
@@ -59,6 +72,11 @@ int main(int argc, char** argv) {
     if (elfs.size() + bins.size() == 0) { printf("give +elf=FILE or +bin=FILE@ADDR\n"); return 2; }
 
     unsigned failures = 0;
+#ifdef UNIT_HBM_VIA_DIE
+    uint64_t ext_lat = 3;                        // cycles the die port takes to answer
+    for (int i = 1; i < argc; i++)
+        if (!strncmp(argv[i], "+extlat=", 8)) ext_lat = strtoull(argv[i] + 8, nullptr, 0);
+#endif
     auto one = [&](const std::string& name, auto load) {
         Harness H(UNIT_LANES + 1);
         H.verbose = verbose;
@@ -74,7 +92,57 @@ int main(int argc, char** argv) {
         auto top = std::make_unique<Vunit>(ctx.get());
         uint64_t lane_words = 0, worker_retired = 0;
         Vunit* t = top.get();
+#ifdef UNIT_HBM_VIA_DIE
+        std::map<uint64_t, uint64_t> die_mem;    // the die's HBM, by die-port address
+        uint64_t ext_wait = 0, ext_reads = 0, ext_writes = 0;
+        t->ext_ready_i = 0;
+        t->ext_rdata_i = 0;
+        // the image's HBM words are on the die, not in the unit
+        for (auto it = H.image.begin(); it != H.image.end();) {
+            if (it->first >= HBM_WIN_BASE) {
+                die_mem[EXT_BASE + HBM_DIE_OFF + (it->first - HBM_WIN_BASE)] = it->second;
+                it = H.image.erase(it);
+            } else {
+                ++it;
+            }
+        }
+#endif
         H.pre_edge = [&]() {
+#ifdef UNIT_HBM_VIA_DIE
+            if (t->ext_req_o) {
+                if (ext_wait < ext_lat) {
+                    ext_wait++;
+                    t->ext_ready_i = 0;
+                } else {
+                    uint64_t a = t->ext_addr_o;
+                    if (t->ext_we_o) {
+                        uint64_t v = die_mem.count(a) ? die_mem[a] : 0;
+                        for (unsigned b = 0; b < 8; b++)
+                            if ((t->ext_wmask_o >> b) & 1) {
+                                uint64_t byte = (t->ext_wdata_o >> (8 * b)) & 0xFF;
+                                v = (v & ~(0xFFULL << (8 * b))) | (byte << (8 * b));
+                                // A lane's write-back goes to the model's memory,
+                                // because it no longer passes through the unit's
+                                // bus where the model picks those up. A
+                                // controller's store or atomic does not: the
+                                // model performs it itself.
+                                if (t->ext_lane_o)
+                                    H.pending.push_back(
+                                        {HBM_WIN_BASE + (a - EXT_BASE - HBM_DIE_OFF) + b, 1, byte});
+                            }
+                        die_mem[a] = v;
+                        ext_writes++;
+                    } else {
+                        t->ext_rdata_i = die_mem.count(a) ? die_mem[a] : 0;
+                        ext_reads++;
+                    }
+                    t->ext_ready_i = 1;
+                }
+            } else {
+                t->ext_ready_i = 0;
+                ext_wait = 0;
+            }
+#endif
             if (t->lw_valid_o) {
                 for (unsigned b = 0; b < 8; b++)
                     if ((t->lw_mask_o >> b) & 1)
@@ -96,6 +164,15 @@ int main(int argc, char** argv) {
                "  lane write-back words %8" PRIu64 "%s%s\n",
                name.c_str(), r.pass ? "PASS" : "FAIL", r.cycles, r.retired, worker_retired, lane_words,
                r.pass ? "" : "  ", r.pass ? "" : r.why.c_str());
+#ifdef UNIT_HBM_VIA_DIE
+        printf("    die port: %" PRIu64 " reads, %" PRIu64 " writes of the unit's HBM partition "
+               "(answered after %" PRIu64 " cycles)%s\n", ext_reads, ext_writes, ext_lat,
+               r.pass ? "" : "");
+        if (!r.pass)
+            printf("    die port at the end: req %d we %d lane %d addr %016" PRIx64 " dbg %04x\n",
+                   int(t->ext_req_o), int(t->ext_we_o), int(t->ext_lane_o), uint64_t(t->ext_addr_o),
+                   unsigned(t->dbg_die_o));
+#endif
         if (!r.uart.empty() && !verbose) printf("    uart: %s\n", r.uart.c_str());
         return r.pass;
     };

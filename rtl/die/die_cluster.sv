@@ -7,6 +7,8 @@
 //   * RAM, RAM_BYTES at 0x8000_0000 (behavioral; preloaded before reset).
 //   * CLINT 0x0200_0000, 16550 UART 0x1000_0000, finisher 0x0010_0000 and an
 //     optional tohost word.
+//   * PCIe root-complex registers at 0x2000_0000 (4 KB) on the host cluster
+//     (HAS_PCIE), routed off the cluster like the die port.
 //   * Die port: every address from EXT_BASE (0x40_0000_0000) up goes to the die
 //     fabric (docs/die.md: HBM, unit control windows, die information),
 //     uncached, one doubleword at a time, the waiting tile holding its grant.
@@ -20,7 +22,9 @@ module die_cluster
     parameter int unsigned NH        = 1,
     parameter logic [63:0] RAM_BASE  = 64'h8000_0000,
     parameter logic [63:0] RAM_BYTES = 64'h0010_0000,
-    parameter logic [63:0] EXT_BASE  = 64'h40_0000_0000
+    parameter logic [63:0] EXT_BASE  = 64'h40_0000_0000,
+    parameter bit          HAS_PCIE  = 1'b0,            // the host cluster: PCIe registers at PCIE_BASE
+    parameter logic [63:0] PCIE_BASE = 64'h2000_0000
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -60,8 +64,11 @@ module die_cluster
         off = a - RAM_BASE;
         return off[MB+2:3];
     endfunction
+    // Everything from EXT_BASE up leaves the cluster, and on the host cluster so
+    // does the 4 KB of PCIe root-complex registers (spec section 9; the die
+    // routes them to rtl/die/pcie_link.sv).
     function automatic logic in_ext(input logic [63:0] a);
-        return a >= EXT_BASE;
+        return (a >= EXT_BASE) || (HAS_PCIE && a >= PCIE_BASE && a < PCIE_BASE + 64'h1000);
     endfunction
 
     // ---------------- tiles ----------------

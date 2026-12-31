@@ -171,14 +171,14 @@ module lane #(
     logic [7:0]    eng_slot;
 
     always_comb begin
-        for (int w = 0; w < NW; w++) begin
-            rq_v[w] = w_ireq[w];          rq_op[w] = OP_FETCH;  rq_addr[w] = {w_iaddr[w][63:2], 2'b00};
-            rq_wdata[w] = '0; rq_wmask[w] = '0; rq_f5[w] = '0; rq_cbo[w] = '0; rq_slot[w] = '0; rq_src[w] = w;
-            rq_v[NW+w] = w_dreq[w];
-            rq_op[NW+w] = w_cbo[w] ? OP_CBO : w_amo[w] ? OP_AMO : w_dwe[w] ? OP_WRITE : OP_READ;
-            rq_addr[NW+w] = {w_daddr[w][63:3], 3'b000};
-            rq_wdata[NW+w] = w_dwdata[w]; rq_wmask[NW+w] = w_dwmask[w]; rq_f5[NW+w] = w_f5[w];
-            rq_cbo[NW+w] = w_cbo_op[w]; rq_slot[NW+w] = '0; rq_src[NW+w] = w;
+        for (int wk = 0; wk < NW; wk++) begin
+            rq_v[wk] = w_ireq[wk];          rq_op[wk] = OP_FETCH;  rq_addr[wk] = {w_iaddr[wk][63:2], 2'b00};
+            rq_wdata[wk] = '0; rq_wmask[wk] = '0; rq_f5[wk] = '0; rq_cbo[wk] = '0; rq_slot[wk] = '0; rq_src[wk] = wk;
+            rq_v[NW+wk] = w_dreq[wk];
+            rq_op[NW+wk] = w_cbo[wk] ? OP_CBO : w_amo[wk] ? OP_AMO : w_dwe[wk] ? OP_WRITE : OP_READ;
+            rq_addr[NW+wk] = {w_daddr[wk][63:3], 3'b000};
+            rq_wdata[NW+wk] = w_dwdata[wk]; rq_wmask[NW+wk] = w_dwmask[wk]; rq_f5[NW+wk] = w_f5[wk];
+            rq_cbo[NW+wk] = w_cbo_op[wk]; rq_slot[NW+wk] = '0; rq_src[NW+wk] = wk;
         end
         rq_v[ENG] = eng_v; rq_op[ENG] = eng_op; rq_addr[ENG] = eng_addr; rq_wdata[ENG] = '0; rq_wmask[ENG] = '0;
         rq_f5[ENG] = '0; rq_cbo[ENG] = eng_slot_op; rq_slot[ENG] = eng_slot; rq_src[ENG] = 0;

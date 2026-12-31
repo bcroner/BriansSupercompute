@@ -9,10 +9,14 @@
 #   make test           everything above
 #
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
+#   make unit-test-hbm  the same with the unit's HBM partition on the die (spec 5.3)
 #   make worker-sat3    the worker's getfactors solver core against exhaustive search
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
+#   make cdc-test       the unit-to-mesh clock-domain crossing (spec 5.5)
+#   make pcie-test      the board link to the BriansArch package (docs/die.md)
 #   make die-lint       the die RTL, -Wall
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
+#   make die-gals       the die end to end with the units on different clocks (spec 5.5)
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
@@ -154,6 +158,23 @@ $(USIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
 
 unit-sim: $(USIM)
 
+# The same unit with its HBM partition on the die (spec 5.3): the window at
+# 0x1_0000_0000 is not memory here but this unit's slice of the die's HBM,
+# reached over the die port, which tb/tb_unit.cpp stands in for.
+UHSIM := obj_unit_hbm$(UNIT_LANES)/Vunit
+$(UHSIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_unit_hbm$(UNIT_LANES) \
+	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) +define+UNIT_HBM_VIA_DIE $(CTRL_VFLAGS) \
+	  --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES) -DUNIT_HBM_MB=$(UNIT_HBM_MB) -DUNIT_HBM_VIA_DIE" \
+	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit_hbm.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit_hbm.log; false)
+
+# the same program as unit-test, so the lanes' jobs and results, the controllers'
+# loads, stores, atomics and LR/SC in the partition all go over the die port
+unit-test-hbm: $(UHSIM) build/unit_test$(UNIT_LANES).elf
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000 +extlat=11
+
 build/unit_test$(UNIT_LANES).elf: sw/unit/unit_test.S sw/unit/link.ld
 	@mkdir -p build
 	$(RVGCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -static -nostdlib -nostartfiles \
@@ -203,7 +224,7 @@ NVARS       ?= 14
 NCLAUSES    ?= 64
 PLANT       ?=
 LOW         ?=
-DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/brians_supercompute_die.sv
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
@@ -259,6 +280,37 @@ $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
 
+# The crossing between a unit and the mesh, on its own (spec 5.5)
+CSIM := obj_cdc/Vunit_port_cdc
+$(CSIM): rtl/die/unit_port_cdc.sv tb/tb_cdc.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module unit_port_cdc --Mdir obj_cdc \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/unit_port_cdc.sv $(CURDIR)/tb/tb_cdc.cpp > obj_cdc.log 2>&1 || (tail -30 obj_cdc.log; false)
+
+cdc-test: $(CSIM)
+	$(CSIM) +ops=400 +seed=1
+	$(CSIM) +ops=400 +seed=7
+
+# The board link to the BriansArch package, on its own (docs/die.md)
+PSIM := obj_pcie/Vpcie_link
+$(PSIM): rtl/die/pcie_link.sv tb/tb_pcie.cpp
+	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module pcie_link --Mdir obj_pcie \
+	  -CFLAGS "-O2 -std=c++17" rtl/die/pcie_link.sv $(CURDIR)/tb/tb_pcie.cpp > obj_pcie.log 2>&1 || (tail -30 obj_pcie.log; false)
+
+pcie-lint:
+	verilator --lint-only -Wall --top-module pcie_link rtl/die/pcie_link.sv
+
+pcie-test: $(PSIM)
+	$(PSIM)
+
 # End to end on the die (tb/tb_die.cpp): host -> die controllers -> units -> workers -> back
 die-getfactors: $(DSIM) die-sw
 	$(DSIM) +maxcycles=40000000
+
+# The same run with the units on different clocks (spec 5.5): every second unit
+# at the reference / (CLKDIV_ODD + 1), through its own clock domain and the
+# handshake at the mesh boundary (rtl/die/unit_clock.sv, unit_port_cdc.sv).
+CLKDIV_ODD ?= 1
+die-gals: $(DSIM)
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES) CLKDIV_ODD=$(CLKDIV_ODD)
+	$(DSIM) +maxcycles=80000000
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)

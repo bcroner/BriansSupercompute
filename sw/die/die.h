@@ -19,6 +19,7 @@ typedef short         i16;
 #define U_MBOX_FROM 0x20
 #define U_STATUS    0x28        // bit 0 running, bit 1 exited
 #define U_EXIT_VAL  0x30
+#define U_CLKDIV    0x38        // bits 7:0 clock divisor (reference / (d + 1)), bit 8 gate (spec 5.5)
 
 // die information
 #define I_NUM_UNITS 0x00
@@ -26,6 +27,8 @@ typedef short         i16;
 #define I_LANES     0x10
 #define I_HOST      0x18
 #define I_DCTRL     0x20
+#define I_HBM_PART  0x28        // where the units' HBM partitions start in die HBM (spec 5.3)
+#define I_HBM_PSZ   0x30        // bytes per partition
 
 // job layout in HBM (offsets from the start of HBM)
 #define J_INSTANCE  0x00000UL   // sat3_header_t, then the clauses

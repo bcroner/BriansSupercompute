@@ -192,6 +192,16 @@ and no sharing.
 enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
 node (page cache, larger user data, worker datasets).
 
+As built ([`docs/die.md`](docs/die.md), `HBM_VIA_DIE`): the unit's window at
+`0x1_0000_0000` is its own slice of the die's HBM, reached over the die port
+through its row's mega-lane cache, and the window is exactly as wide as the
+partition, so a unit cannot address another's. The controllers do not cache
+that range (the mega-lane cache does); their atomics there read and write back
+over the die port, and a lane's line goes out as sixteen doublewords.
+`make unit-test-hbm` runs the whole bare-metal unit test with the partition on
+the die, and in the die run every unit signs its own partition for the host to
+check.
+
 The 4 MB on-die option was considered and not chosen.
 
 For scale: Linux without an MMU has booted to a BusyBox shell on RISC-V in 8
@@ -223,12 +233,21 @@ Each unit is its own clock domain (GALS):
 
 * A per-unit all-digital PLL, fed by the die reference, sets the unit's core
   clock independently; the host can change it, gate it, or power the unit
-  down.
+  down. As built ([`rtl/die/unit_clock.sv`](rtl/die/unit_clock.sv)): the PLL is
+  a divider off the reference, set in the unit's `CLKDIV` register while the
+  unit is held in reset, and gated at any time. A unit in reset is clocked by
+  the reference, so the clusters load its RAM at full rate.
 * The unit-to-mesh boundary uses asynchronous FIFOs, so no unit depends on
-  another's clock.
+  another's clock. As built
+  ([`rtl/die/unit_port_cdc.sv`](rtl/die/unit_port_cdc.sv)): the die port carries
+  one transaction at a time, so the crossing is a four-phase handshake with two
+  flops in each direction rather than a FIFO; `make cdc-test` runs it at four
+  clock ratios and `make die-gals` runs the whole job with every second unit at
+  half the reference.
 * The **timebase** (`mtime`) for every unit counts the shared die reference,
   not the unit's core clock, so all 256 Linux instances and the host agree on
-  time even when their core clocks differ.
+  time even when their core clocks differ. As built: the die counts it and every
+  unit takes it on `mtime_i` (`MTIME_EXT`).
 * Voltage is shared per group of units (for example per mesh row); full per-
   unit voltage control would need 256 regulators and is left out.
 
@@ -397,8 +416,14 @@ activity.
 ## 9. Board
 
 * Two packages, each with its own voltage regulators and 4 HBM3 stacks.
-* PCIe Gen6 x16 between them. BriansChip needs a PCIe endpoint added; today
-  it has none.
+* PCIe Gen6 x16 between them, as built in
+  [`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv): the root complex's registers in
+  the host cluster's map at `0x2000_0000` (link training, a mailbox, a window
+  into the endpoint's memory and a DMA engine to and from die HBM over an edge
+  port of the mesh), the link as a per-doubleword latency, and the endpoint as a
+  model of the BriansArch package. `make pcie-test` exercises all of it. In
+  silicon the controller and PHY are vendor IP; BriansChip still needs a PCIe
+  endpoint added, and the host's Linux a driver for this one.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -446,8 +471,24 @@ activity.
    search by `make worker-sat3`, and a witness stops the workers and units still
    searching.
 
-Next: Linux on the host and die controllers, the unit's private HBM partition
-over the mega-lane, per-unit clocks, and the PCIe link to BriansArch.
+Since then: every unit has its own clock and its own clock domain at the mesh
+boundary (5.5, `make cdc-test`, `make die-gals`); each unit's HBM partition is
+carried over its row's mega-lane cache, with the partitioning enforced by the
+width of the window (5.3, `make unit-test-hbm`); and the board link to
+BriansArch is modelled with its root complex, DMA and endpoint (section 9,
+`make pcie-test`).
+
+Next:
+
+1. **Linux on the host and die controllers** (7.5, 6.1). Both clusters run bare
+   metal. The unit already boots 17-hart SMP Linux
+   ([`docs/unit.md`](docs/unit.md)), so the pieces exist; the die clusters need a
+   PLIC, more RAM than today's 1 MB and 256 KB, their own device trees and the
+   two images (a distro on the host, a StripperOS micro profile on the die
+   controllers), and a long simulation.
+2. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+3. **How the shared area and the partitions share HBM** on the full die, where
+   256 partitions of 256 MB are the whole 64 GB (docs/die.md).
 
 ## Sources
 
