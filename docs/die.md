@@ -174,9 +174,24 @@ units.
 ## Each unit's HBM partition, over the mega-lane (spec 5.3)
 
 A unit's window at `0x1_0000_0000` is not memory inside the unit: it is that
-unit's own slice of the die's HBM, `UNIT_HBM_MB` wide, starting at
-`HBM_PART_BASE + unit * UNIT_HBM_MB`, reached over the die port through the
-row's mega-lane cache like everything else the unit reads from HBM. A unit's
+unit's own slice of the die's HBM, reached over the die port through the row's
+mega-lane cache like everything else the unit reads from HBM.
+
+How the 64 GB is divided: the bottom `HBM_SHARED_MB` is the clusters' shared
+area -- the job of this document lives there, and every unit reads it through
+its mega-lane cache -- and what is left is divided equally between the units, so
+
+```
+partition base  = HBM_SHARED_MB + unit * partition size
+partition size  = (HBM_TOTAL_MB - HBM_SHARED_MB) / NUM_UNITS
+```
+
+On the die that is 64 GB, a 256 MB shared area and 256 units, so **255 MB per
+unit**, not the 256 MB the spec first asked for: a unit can only reach HBM, so
+the area the clusters hand jobs through has to come out of the same 64 GB. In
+simulation it is 16 MB, 4 MB shared and 3 MB per unit at four units. The die
+refuses to elaborate if the shared area leaves nothing, or if the units do not
+fit in what is left. A unit's
 number comes in on a port rather than as a parameter, so all 256 units are one
 parameterization: with a per-unit parameter instead, Verilator's hierarchical
 build (`make die-full`) has 256 distinct blocks to elaborate and takes more than
@@ -271,6 +286,37 @@ itself as a per-doubleword latency, and a model of the endpoint:
 
 The DMA engine has an edge port of the mesh of its own (the third, beside the
 two clusters), so its traffic reaches HBM the way the clusters' does.
+
+### The driver
+
+`sw/die/linux/pcie_rc/brians_pcie_rc.c` is the host Linux driver, built into
+the host profile's kernel. The root complex is a register block in the host
+cluster's map rather than a configuration-space host bridge -- the link carries
+one endpoint, the BriansArch package -- so it is a platform driver on the
+`bcroner,supercompute-pcie-rc` node. On probe it trains the link and checks the
+endpoint answers its mailbox, then gives user space `link`, `mbox`, `window`,
+`window_addr` and `dma` in sysfs.
+
+`make cluster-linux-pcie` boots the host profile against
+`rtl/die/cluster_with_pcie.sv`, the cluster and the link wired as the die wires
+them, with this testbench standing in for HBM behind the DMA engine. From the
+shell ([`docs/logs/die-host-cluster-pcie-boot.log`](logs/die-host-cluster-pcie-boot.log)):
+
+```
+[    1.995846] brians-pcie-rc 20000000.pcie-rc: link up, gen 6 x16
+[    1.997708] brians-pcie-rc 20000000.pcie-rc: BriansArch endpoint answered its mailbox
+# cat link                        -> up gen 6 x16
+# echo 0xbadc0ffee0ddf00d > window; cat window  -> 0xbadc0ffee0ddf00d
+# echo "512 0x40000 8 1" > dma; cat dma         -> done
+# echo 0 > window; echo "512 0x40000 8 2" > dma
+# cat window                      -> 0xbadc0ffee0ddf00d
+```
+
+so the word went into the endpoint's memory, out to HBM by DMA, back again, and
+the testbench saw one HBM write and one read. The endpoint itself is now built
+in BriansChip (`rtl/chip/pcie_ep.sv` there), which answers this root complex's
+link, maps its BAR onto that chip's memory as a fabric master and shares this
+mailbox.
 `make pcie-test` trains the link, runs the mailbox round trip, writes and reads
 endpoint memory through the window, DMAs a block each way against a model of HBM
 and checks that the engine will not start while the link is down. In silicon the
@@ -339,8 +385,8 @@ RTL in both, which is why the block-level boot is the one that is run.
   distro on the host, StripperOS micro on the die controllers) is not booted.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* The host's Linux needs a driver for the link of section 9, and BriansChip
-  needs a PCIe endpoint of its own.
+* The board has not been simulated as two packages: this die's root complex and
+  BriansChip's endpoint are each tested against a model of the other.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough

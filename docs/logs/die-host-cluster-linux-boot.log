@@ -58,7 +58,7 @@ Boot HART MHPM Info         : 0 (0x00000000)
 Boot HART Debug Triggers    : 0 triggers
 Boot HART MIDELEG           : 0x0000000000000222
 Boot HART MEDELEG           : 0x000000000000b109
-[    0.000000] Linux version 6.12.0 (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #3 SMP Thu Dec 31 13:50:04 PST 2026
+[    0.000000] Linux version 6.12.0-dirty (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #4 SMP Thu Dec 31 14:38:00 PST 2026
 [    0.000000] Machine model: BriansSupercompute die, host cluster, 1 harts
 [    0.000000] SBI specification v2.0 detected
 [    0.000000] SBI implementation ID=0x1 Version=0x10006
@@ -97,34 +97,36 @@ Boot HART MEDELEG           : 0x000000000000b109
 [    0.000000] riscv: providing IPIs using SBI IPI extension
 [    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
 [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
-[    0.000044] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
-[    0.003512] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
-[    0.005434] pid_max: default: 4096 minimum: 301
-[    0.009504] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.011520] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.083702] ASID allocator disabled (0 bits)
-[    0.093566] rcu: Hierarchical SRCU implementation.
-[    0.094559] rcu: 	Max phase no-delay instances is 1000.
-[    0.124256] smp: Bringing up secondary CPUs ...
-[    0.125234] smp: Brought up 1 node, 1 CPU
-[    0.129703] Memory: 28124K/32768K available (1098K kernel code, 551K rwdata, 248K rodata, 768K init, 225K bss, 3860K reserved, 0K cma-reserved)
-[    0.145857] devtmpfs: initialized
-[    0.212264] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
-[    0.214087] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
-[    0.345060] clocksource: Switched to clocksource riscv_clocksource
-[    0.498461] workingset: timestamp_bits=62 max_order=13 bucket_order=0
-[    1.751293] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 1 handlers for 2 contexts.
-[    1.771029] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
-[    1.889631] printk: legacy console [ttyS0] disabled
-[    1.904362] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
-[    1.907561] printk: legacy console [ttyS0] enabled
-[    1.907561] printk: legacy console [ttyS0] enabled
-[    1.910177] printk: legacy bootconsole [sbi0] disabled
-[    1.910177] printk: legacy bootconsole [sbi0] disabled
-[    2.551985] clk: Disabling unused clocks
-[    3.875080] Freeing unused kernel image (initmem) memory: 764K
-[    3.876218] Kernel memory protection not selected by kernel config.
-[    3.893481] Run /init as init process
+[    0.000046] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+[    0.003538] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.005461] pid_max: default: 4096 minimum: 301
+[    0.009452] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.011463] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.079576] ASID allocator disabled (0 bits)
+[    0.089440] rcu: Hierarchical SRCU implementation.
+[    0.090441] rcu: 	Max phase no-delay instances is 1000.
+[    0.114983] smp: Bringing up secondary CPUs ...
+[    0.115963] smp: Brought up 1 node, 1 CPU
+[    0.120478] Memory: 28124K/32768K available (1099K kernel code, 550K rwdata, 249K rodata, 768K init, 225K bss, 3860K reserved, 0K cma-reserved)
+[    0.136193] devtmpfs: initialized
+[    0.202685] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.204976] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+[    0.335430] clocksource: Switched to clocksource riscv_clocksource
+[    0.488848] workingset: timestamp_bits=62 max_order=13 bucket_order=0
+[    1.741080] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 1 handlers for 2 contexts.
+[    1.760674] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    1.878752] printk: legacy console [ttyS0] disabled
+[    1.894072] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[    1.897277] printk: legacy console [ttyS0] enabled
+[    1.897277] printk: legacy console [ttyS0] enabled
+[    1.899910] printk: legacy bootconsole [sbi0] disabled
+[    1.899910] printk: legacy bootconsole [sbi0] disabled
+[    2.065712] brians-pcie-rc 20000000.pcie-rc: the link did not come up
+[    2.068000] brians-pcie-rc 20000000.pcie-rc: probe with driver brians-pcie-rc failed with error -110
+[    2.555522] clk: Disabling unused clocks
+[    3.885024] Freeing unused kernel image (initmem) memory: 764K
+[    3.886157] Kernel memory protection not selected by kernel config.
+[    3.899847] Run /init as init process
 
 *** BriansSupercompute die, host cluster: SMP Linux on 1 harts ***
     the die fabric is in /proc/device-tree/soc (die-info, unit-control, die-hbm, pcie-rc)
@@ -133,6 +135,9 @@ Boot HART MEDELEG           : 0x000000000000b109
 
 BusyBox v1.36.1 (2026-12-31 12:49:25 PST) built-in shell (ash)
 
-# uname -a; nproc; echo CLUSTER-LINUX-OK
-tb-cluster: 53540373 cycles, 7685 bytes of console output
-tb-cluster: PASS (saw "CLUSTER-LINUX-OK")
+# uname -a; nproc; echo CLUSTER-LINUX-$((21 * 2))
+Linux (none) 6.12.0-dirty #4 SMP Thu Dec 31 14:38:00 PST 2026 riscv64
+1
+CLUSTER-LINUX-42
+tb-cluster: 54602490 cycles, 7971 bytes of console output
+tb-cluster: PASS (saw "CLUSTER-LINUX-42")

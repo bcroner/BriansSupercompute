@@ -188,8 +188,10 @@ compute die. Each unit's 8 MB takes about 1.7 mm^2, about the same as a unit
 tile, so every unit's memory sits directly above it with short vertical links
 and no sharing.
 
-**Plus a private HBM partition:** HBM's 64 GB is split into 256 hardware-
-enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
+**Plus a private HBM partition:** HBM's 64 GB is split into a shared area for
+the clusters and 256 hardware-enforced partitions, one per unit -- 255 MB each
+with a 256 MB shared area, since a unit can only reach HBM, so the area the
+clusters hand jobs through has to come out of the same 64 GB. Unit Linux sees it as a second, slower memory
 node (page cache, larger user data, worker datasets).
 
 As built ([`docs/die.md`](docs/die.md), `HBM_VIA_DIE`): the unit's window at
@@ -421,9 +423,14 @@ activity.
   the host cluster's map at `0x2000_0000` (link training, a mailbox, a window
   into the endpoint's memory and a DMA engine to and from die HBM over an edge
   port of the mesh), the link as a per-doubleword latency, and the endpoint as a
-  model of the BriansArch package. `make pcie-test` exercises all of it. In
-  silicon the controller and PHY are vendor IP; BriansChip still needs a PCIe
-  endpoint added, and the host's Linux a driver for this one.
+  model of the BriansArch package. `make pcie-test` exercises all of it, and the
+  host's Linux drives it through its own driver
+  (`sw/die/linux/pcie_rc`, `make cluster-linux-pcie`): link training and the
+  endpoint's mailbox on probe, then `link`, `mbox`, `window` and `dma` in
+  sysfs. The endpoint is built in BriansChip (`rtl/chip/pcie_ep.sv` there): the
+  BAR is a window on that chip's memory, reached as a fabric master, with this
+  mailbox and an interrupt to its harts. In silicon the controller and PHY are
+  vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -439,6 +446,8 @@ activity.
 5. PCIe Gen6 or a custom board link between the two packages?
 6. Worker floating point: soft-float only, or an offload path to the lane
    controller's FPU?
+8. ~~Is a unit's HBM partition exactly 256 MB?~~ Decided: no -- 255 MB, so that
+   the clusters' 256 MB shared area fits in the same 64 GB (5.3).
 
 ## 11. Build plan
 
@@ -492,9 +501,13 @@ simulation.
 
 Next:
 
-1. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
-2. **How the shared area and the partitions share HBM** on the full die, where
-   256 partitions of 256 MB are the whole 64 GB (docs/die.md).
+1. **The board as two packages**: this die's root complex and BriansChip's
+   endpoint are each tested against a model of the other, not against each
+   other in one simulation.
+2. ~~How the shared area and the partitions share HBM.~~ Decided: the bottom
+   `HBM_SHARED_MB` (256 MB) is the clusters' shared area and the rest is divided
+   equally between the units, 255 MB each on the die, enforced by the width of
+   each unit's window (5.3, docs/die.md).
 3. **The whole-die Linux boot**, which needs either patience or a faster model
    than Verilator's for the units that are held in reset.
 

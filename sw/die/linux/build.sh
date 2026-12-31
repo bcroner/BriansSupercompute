@@ -62,6 +62,19 @@ B="$W/busybox-$PROFILE"
 python3 "$HERE/gen_dts.py" "$PROFILE" "$NH" "$RAM_MB" > "$W/$PROFILE.dts"
 dtc -q -I dts -O dtb -o "$W/$PROFILE.dtb" "$W/$PROFILE.dts"
 
+# the PCIe root-complex driver, built into the kernel (spec section 9)
+cp "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+grep -q BRIANS_PCIE_RC "$W/linux/drivers/misc/Kconfig" || \
+    sed -i '/^endmenu/i \
+config BRIANS_PCIE_RC\
+\tbool "BriansSupercompute die PCIe root complex"\
+\tdepends on OF\
+\thelp\
+\t  The link to the BriansArch package on a BriansSupercompute board.' \
+    "$W/linux/drivers/misc/Kconfig"
+grep -q brians_pcie_rc "$W/linux/drivers/misc/Makefile" || \
+    printf 'obj-$(CONFIG_BRIANS_PCIE_RC)\t+= brians_pcie_rc.o\n' >> "$W/linux/drivers/misc/Makefile"
+
 # Kernel: the unit's defconfig, with this cluster's hart count and initramfs.
 # FLATMEM, unlike the unit's build: a cluster's RAM is one contiguous region,
 # so there is no 2 GB hole whose struct pages SPARSEMEM was there to avoid, and
@@ -75,7 +88,8 @@ $C --set-str INITRAMFS_SOURCE "$W/initramfs-$PROFILE.list" -d INITRAMFS_COMPRESS
    -e INITRAMFS_COMPRESSION_GZIP -e RD_GZIP -d EFI -d RISCV_ISA_V -d DEBUG_KERNEL -d DEBUG_BUGVERBOSE \
    --set-val NR_CPUS "$NH" -e DEVMEM -d STRICT_DEVMEM \
    -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
-   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1
+   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1 \
+   -e BRIANS_PCIE_RC
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 
