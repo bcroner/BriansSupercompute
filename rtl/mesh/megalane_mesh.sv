@@ -14,11 +14,11 @@ module megalane_mesh #(
     output logic [63:0]            unit_rsp_rdata_o  [NUM_UNITS],
     // 4 HBM3 stack ports (64 GB total, 3.3 TB/s aggregate)
     output logic [3:0]             hbm_req_valid_o,
-    output logic [63:0]            hbm_req_addr_o,
+    output logic [63:0]            hbm_req_addr_o   [3:0],
     output logic [3:0]             hbm_req_we_o,
-    output logic [63:0]            hbm_req_wdata_o,
+    output logic [63:0]            hbm_req_wdata_o  [3:0],
     input  logic [3:0]             hbm_rsp_valid_i,
-    input  logic [63:0]            hbm_rsp_rdata_i,
+    input  logic [63:0]            hbm_rsp_rdata_i  [3:0],
     // Telemetry counters
     output logic [63:0]            megalane_hits_o,
     output logic [63:0]            hbm_misses_o

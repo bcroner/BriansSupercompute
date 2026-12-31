@@ -1,0 +1,120 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    compatible = "brianssoftware,brians-supercompute-unit";
+    model = "BriansSupercompute 17-Controller 16-Lane Unit (HBM)";
+
+    chosen {
+        bootargs = "console=ttyS0,115200 earlycon=sbi threads-max=512 root=/dev/ram0 rw";
+        stdout-path = "serial0:115200n8";
+    };
+
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x00 0x80000000 0x00 0x00800000>;
+    };
+
+    memory@100000000 {
+        device_type = "memory";
+        reg = <0x01 0x00000000 0x00 0x10000000>;
+    };
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        timebase-frequency = <10000000>;
+
+        cpu0: cpu@0   { device_type = "cpu"; compatible = "riscv"; reg = <0>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu0_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu1: cpu@1   { device_type = "cpu"; compatible = "riscv"; reg = <1>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu1_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu2: cpu@2   { device_type = "cpu"; compatible = "riscv"; reg = <2>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu2_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu3: cpu@3   { device_type = "cpu"; compatible = "riscv"; reg = <3>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu3_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu4: cpu@4   { device_type = "cpu"; compatible = "riscv"; reg = <4>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu4_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu5: cpu@5   { device_type = "cpu"; compatible = "riscv"; reg = <5>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu5_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu6: cpu@6   { device_type = "cpu"; compatible = "riscv"; reg = <6>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu6_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu7: cpu@7   { device_type = "cpu"; compatible = "riscv"; reg = <7>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu7_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu8: cpu@8   { device_type = "cpu"; compatible = "riscv"; reg = <8>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu8_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu9: cpu@9   { device_type = "cpu"; compatible = "riscv"; reg = <9>;  riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu9_intc:  interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu10: cpu@10 { device_type = "cpu"; compatible = "riscv"; reg = <10>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu10_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu11: cpu@11 { device_type = "cpu"; compatible = "riscv"; reg = <11>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu11_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu12: cpu@12 { device_type = "cpu"; compatible = "riscv"; reg = <12>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu12_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu13: cpu@13 { device_type = "cpu"; compatible = "riscv"; reg = <13>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu13_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu14: cpu@14 { device_type = "cpu"; compatible = "riscv"; reg = <14>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu14_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu15: cpu@15 { device_type = "cpu"; compatible = "riscv"; reg = <15>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu15_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+        cpu16: cpu@16 { device_type = "cpu"; compatible = "riscv"; reg = <16>; riscv,isa = "rv64imafdc_zicsr_zifencei"; mmu-type = "riscv,sv39"; status = "okay"; cpu16_intc: interrupt-controller { #interrupt-cells = <1>; interrupt-controller; compatible = "riscv,cpu-intc"; }; };
+    };
+
+    soc {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        compatible = "simple-bus";
+        ranges;
+
+        clint@2000000 {
+            compatible = "riscv,clint0";
+            reg = <0x00 0x02000000 0x00 0x00010000>;
+            interrupts-extended = <
+                &cpu0_intc 3  &cpu0_intc 7   &cpu1_intc 3  &cpu1_intc 7
+                &cpu2_intc 3  &cpu2_intc 7   &cpu3_intc 3  &cpu3_intc 7
+                &cpu4_intc 3  &cpu4_intc 7   &cpu5_intc 3  &cpu5_intc 7
+                &cpu6_intc 3  &cpu6_intc 7   &cpu7_intc 3  &cpu7_intc 7
+                &cpu8_intc 3  &cpu8_intc 7   &cpu9_intc 3  &cpu9_intc 7
+                &cpu10_intc 3 &cpu10_intc 7  &cpu11_intc 3 &cpu11_intc 7
+                &cpu12_intc 3 &cpu12_intc 7  &cpu13_intc 3 &cpu13_intc 7
+                &cpu14_intc 3 &cpu14_intc 7  &cpu15_intc 3 &cpu15_intc 7
+                &cpu16_intc 3 &cpu16_intc 7
+            >;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0", "riscv,plic0";
+            #interrupt-cells = <1>;
+            interrupt-controller;
+            reg = <0x00 0x0c000000 0x00 0x04000000>;
+            riscv,ndev = <31>;
+            interrupts-extended = <
+                &cpu0_intc 11  &cpu0_intc 9   &cpu1_intc 11  &cpu1_intc 9
+                &cpu2_intc 11  &cpu2_intc 9   &cpu3_intc 11  &cpu3_intc 9
+                &cpu4_intc 11  &cpu4_intc 9   &cpu5_intc 11  &cpu5_intc 9
+                &cpu6_intc 11  &cpu6_intc 9   &cpu7_intc 11  &cpu7_intc 9
+                &cpu8_intc 11  &cpu8_intc 9   &cpu9_intc 11  &cpu9_intc 9
+                &cpu10_intc 11 &cpu10_intc 9  &cpu11_intc 11 &cpu11_intc 9
+                &cpu12_intc 11 &cpu12_intc 9  &cpu13_intc 11 &cpu13_intc 9
+                &cpu14_intc 11 &cpu14_intc 9  &cpu15_intc 11 &cpu15_intc 9
+                &cpu16_intc 11 &cpu16_intc 9
+            >;
+        };
+
+        serial0: serial@10000000 {
+            compatible = "ns16550a";
+            reg = <0x00 0x10000000 0x00 0x100>;
+            clock-frequency = <3686400>;
+            interrupt-parent = <&plic>;
+            interrupts = <1>;
+        };
+
+        supercompute_lanes@20000000 {
+            compatible = "brianssoftware,supercompute-lanes-16";
+            reg = <0x00 0x20000000 0x00 0x00100000>;
+            brians,num-lanes = <16>;
+            brians,workers-per-lane = <16>;
+            interrupt-parent = <&plic>;
+            interrupts = <2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17>;
+        };
+    };
+};
+
+/* Reserved lane job doorbell/descriptor window matching 8 MB unit SRAM map */
+/ {
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        lane_jobs: lane-jobs@807e0000 {
+            reg = <0x00 0x807e0000 0x00 0x00010000>;
+            no-map;
+        };
+    };
+};

@@ -8,10 +8,10 @@
 #include <vector>
 
 #ifndef NUM_UNITS
-#define NUM_UNITS 2
+#define NUM_UNITS 4
 #endif
 #ifndef UNIT_LANES
-#define UNIT_LANES 2
+#define UNIT_LANES 4
 #endif
 
 struct __attribute__((packed)) sat3_clause_t {
@@ -74,11 +74,11 @@ int main(int argc, char** argv) {
     uint32_t chops = 0;
     while ((1U << chops) < total_workers) chops++;
 
-    // Build a 12-variable, 48-clause 3SAT formula with a unique planted witness in Unit 1 (or last unit)
-    const uint32_t nvars = 12;
-    const uint32_t nclauses = 48;
-    const uint64_t target_worker = total_workers - 3; // lands on the final unit!
-    const uint64_t secret_z = (target_worker << (nvars - chops)) | 0x2BULL;
+    // Build a 14-variable, 56-clause 3SAT formula with a unique planted witness in the final unit
+    const uint32_t nvars = 14;
+    const uint32_t nclauses = 56;
+    const uint64_t target_worker = total_workers - 5; // lands on Unit (NUM_UNITS - 1)
+    const uint64_t secret_z = (target_worker << (nvars - chops)) | 0x1DULL;
 
     std::vector<sat3_clause_t> clauses(nclauses);
     for (uint32_t c = 0; c < nclauses; c++) {
@@ -97,12 +97,15 @@ int main(int argc, char** argv) {
     hdr.chops = chops;
     hdr.total_workers = total_workers;
 
+    std::printf("Launching getfactors 3SAT across %d units x %d lanes (%u RV64IMAC workers, chops=%u, vars=%u, clauses=%u)...\n",
+                NUM_UNITS, UNIT_LANES, total_workers, chops, nvars, nclauses);
+
     for (int u = 0; u < NUM_UNITS; u++) {
         for (size_t i = 0; i < wbytes.size(); i += 8) {
             uint64_t dw = *reinterpret_cast<const uint64_t*>(&wbytes[i]);
             write_unit_dword(u, ARENA + i, dw);
         }
-        write_unit_dword(u, ARENA + 0x7F0, (uint64_t)u * workers_per_unit); // unit global offset
+        write_unit_dword(u, ARENA + 0x7F0, (uint64_t)u * workers_per_unit); // unit global worker offset
         write_unit_dword(u, ARENA + 0x7F8, UNIT_LANES + 1);                 // base_hartid
 
         const uint64_t* hdw = reinterpret_cast<const uint64_t*>(&hdr);
@@ -115,13 +118,13 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Release reset and run all NUM_UNITS units concurrently!
+    // Release reset and run all NUM_UNITS units concurrently across the mega-lane row!
     top->rst_n = 1;
     uint32_t exited_mask = 0;
     uint64_t found_witness = 0;
     int winning_unit = -1;
     uint64_t cycles = 0;
-    const uint64_t max_cycles = 2000000;
+    const uint64_t max_cycles = 10000000ULL;
 
     while (cycles < max_cycles && exited_mask != ((1U << NUM_UNITS) - 1U)) {
         tick();
@@ -130,7 +133,7 @@ int main(int argc, char** argv) {
             if ((top->unit_exit_valid_o & (1ULL << u)) && !(exited_mask & (1U << u))) {
                 exited_mask |= (1U << u);
                 uint64_t val = top->unit_exit_val_o[u];
-                std::printf("  [Unit %d] finished at cycle %llu -> tohost=0x%llx\n",
+                std::printf("  [Mega-Lane Row | Unit %d] finished at cycle %llu -> tohost=0x%llx\n",
                             u, (unsigned long long)cycles, (unsigned long long)val);
                 if (val != 0xDEADULL && val != 0ULL) {
                     found_witness = val;

@@ -207,3 +207,6 @@ $(DSIM): $(DIE_RTL) tb/tb_die_sat3.cpp tb/elf.hpp
 
 die-sat3: $(DSIM) getfactors-sw
 	$(DSIM)
+
+die-sat3-256:
+	$(MAKE) die-sat3 NUM_UNITS=4 UNIT_LANES=4
