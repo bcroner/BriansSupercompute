@@ -14,8 +14,9 @@ the number of lanes `NL` (16 on the die; simulated at 2 and 4).
 * **Unit memory**: the 8 MB unit RAM at `0x8000_0000` and the unit's HBM
   partition at `0x1_0000_0000` (256 MB on the die, `UNIT_HBM_MB` in
   simulation, 64 by default). Both are behavioral here and treated alike: the
-  L1Ds cache both, page tables may live in either, lanes cache both. (On the
-  die the HBM partition is reached through the mega-lane, step 5.) The
+  L1Ds cache both, page tables may live in either, lanes cache both. (This
+  partition is still modelled inside the unit; the die's shared HBM, through
+  the mega-lane cache, is on the unit's die port, below.) The
   controllers share one round-robin bus (one access per cycle; stores
   broadcast to every L1D; atomics done in the bus). The lanes' refill ports
   read a whole line in `MEM_LAT` cycles; a lane's line write takes the bus for
@@ -25,6 +26,10 @@ the number of lanes `NL` (16 on the die; simulated at 2 and 4).
   (CMD 2) before reading its results.
 * CLINT `0x0200_0000` (mtime also drives every lane), PLIC `0x0C00_0000`,
   16550 UART `0x1000_0000`.
+* **Die port**: `0x40_0000_0000` and up leaves the unit (`ext_*` ports): the
+  die's HBM through the mega-lane cache, the unit's mailbox and mega-lane
+  clean/flush ([`die.md`](die.md)). Uncached, one doubleword at a time; the
+  controller waiting for it holds its grant while the others use the bus.
 
 Device ordering: the controllers are out of order, so software puts a fence
 between a device write and a device read that depends on it (`fence o, i` in

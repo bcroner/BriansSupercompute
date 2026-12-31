@@ -32,6 +32,12 @@ _start:
     add   t2, t3, t2
     sd    a0, 0(t2)
 
+    # Clean that line out to unit RAM (the 16 workers of a lane share one
+    # 128-byte result line) so the unit controller sees a witness at once and
+    # can stop the workers that are still sweeping their partitions.
+    cbo.clean (t2)
+    fence rw, rw
+
     # Ring lane doorbell: 0x0200C000 + 8 * (local_worker_idx & 15)
     andi  t1, t1, 15
     slli  t1, t1, 3

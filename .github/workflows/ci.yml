@@ -35,7 +35,11 @@ jobs:
         run: make unit-lint
       - name: Unit, 2 lanes, bare metal (controllers in lockstep, lanes driven in parallel)
         run: make unit-test UNIT_LANES=2
-      - name: Die lint at full 256-unit (65,536-worker) scale
+      - name: The worker's getfactors solver core against exhaustive search
+        run: make worker-sat3
+      - name: Mega-lane mesh and HBM, random traffic against a golden memory (4, 8, 16 units)
+        run: make mesh-test
+      - name: Die lint (simulated shape; mesh at 256 units)
         run: make die-lint
-      - name: Multi-unit getfactors 3SAT execution across 2 units (64 RV64IMAC workers)
-        run: make die-sat3 NUM_UNITS=2 UNIT_LANES=2
+      - name: Die end to end, 4 units in 2 mega-lanes - host, die controllers, units, 128 workers run getfactors 3SAT
+        run: make die-getfactors

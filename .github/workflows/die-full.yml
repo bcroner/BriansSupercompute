@@ -1,0 +1,17 @@
+# The full 256-unit die (69,909 cores) verilated with -Wall, the unit as a
+# Verilator hierarchical block (make die-full, docs/die.md). About 3 minutes and
+# 8 GB on a workstation; the default hosted runner was shut down part way
+# through it, so it is run by hand from the Actions tab (or locally:
+# make die-full, which fits a 24 GB Mac).
+name: die-full
+on: workflow_dispatch
+jobs:
+  verilate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y verilator
+      - name: Verilate the 256-unit die
+        run: sudo ln -sf /usr/bin/verilator_bin /usr/share/verilator/verilator_bin && make die-full
