@@ -1,108 +1,337 @@
-// Step 5: Top-level BriansSupercompute die parameterized by NUM_UNITS (1 -> 4 -> 256).
-// Instantiates NUM_UNITS full compute units (each with NL+1 RV64GC controllers and
-// NL lanes x 16 RV64IMAC workers) alongside the 16x16 mega-lane line-interleaved cache NoC.
+// The BriansSupercompute die (spec section 6), parameterized by NUM_UNITS
+// (256 on the die: 16 mega-lanes of 16 units; simulated at 4).
+//
+//   * NUM_UNITS units (rtl/unit/unit.sv), each on its own reset, released by
+//     software through its control window. A unit's die port (0x40_0000_0000 up
+//     in its address space) is decoded here: the die's HBM through its row's
+//     mega-lane cache, its mailbox and cache operations.
+//   * The mesh (rtl/mesh/megalane_mesh.sv): mega-lane caches and the HBM.
+//   * Two die clusters (rtl/die/die_cluster.sv) on the mesh edge: the host
+//     (HOST_HARTS, 4 on the die) and the die controllers (DCTRL_HARTS, 16 + 1).
+//     Their die ports reach the HBM directly, every unit's control window and
+//     the die information block.
+//
+// Address map (docs/die.md):
+//
+//   from a unit
+//     0x40_0000_0000 + a      die HBM byte a (a < 64 GB), through the mega-lane cache
+//     0x7F_0000_0000 + 0x00   MBOX_IN    (read: the word the clusters left for the unit)
+//                    + 0x08   MBOX_OUT   (write: a word for the clusters)
+//                    + 0x10   ML_CLEAN   (write an HBM offset: write that line back)
+//                    + 0x18   ML_FLUSH   (write an HBM offset: write back and drop it)
+//                    + 0x20   UNIT_ID    + 0x28 NUM_UNITS   + 0x30 ROW_UNITS (read only)
+//   from the host and die-controller clusters
+//     0x40_0000_0000 + a      die HBM byte a, straight to HBM (no mega-lane cache)
+//     0x100_0000_0000 + (u << 32) + off    unit u's control window:
+//         0x00 RUN        bit 0: 1 releases the unit from reset, 0 holds it
+//         0x08 LOAD_ADDR  unit address of the next LOAD_DATA
+//         0x10 LOAD_DATA  write: stores the doubleword into the unit's RAM (only
+//                         while it is held in reset), LOAD_ADDR += 8
+//         0x18 MBOX_TO    the unit's MBOX_IN
+//         0x20 MBOX_FROM  the unit's MBOX_OUT (read only)
+//         0x28 STATUS     bit 0 running, bit 1 exited (finisher), cleared by a RUN write
+//         0x30 EXIT_VAL   the finisher's exit code
+//     0x200_0000_0000 + off   the same registers in every unit at once (writes only)
+//     0x300_0000_0000 + 0x00 NUM_UNITS, 0x08 ROW_UNITS, 0x10 UNIT_LANES,
+//                       0x18 HOST_HARTS, 0x20 DCTRL_HARTS (read only)
+/* verilator lint_off UNUSEDSIGNAL */
 module brians_supercompute_die
     import riscv_mclass_pkg::*;
 #(
-    parameter int unsigned NUM_UNITS   = 2,
-    parameter int unsigned UNIT_LANES  = 2,
-    parameter int unsigned UNIT_HBM_MB = 64
+`ifdef DIE_UNITS
+    parameter int unsigned NUM_UNITS      = `DIE_UNITS,
+`else
+    parameter int unsigned NUM_UNITS      = 4,
+`endif
+`ifdef UNIT_LANES
+    parameter int unsigned UNIT_LANES     = `UNIT_LANES,
+`else
+    parameter int unsigned UNIT_LANES     = 2,
+`endif
+    parameter int unsigned UNIT_HBM_MB    = 1,      // each unit's private HBM partition (behavioral, inside the unit)
+    parameter int unsigned ROW_UNITS      = 16,
+    parameter int unsigned HOST_HARTS     = 4,
+    parameter int unsigned DCTRL_HARTS    = 17,
+    parameter logic [63:0] HOST_RAM_BYTES = 64'h0010_0000,
+    parameter logic [63:0] DCTRL_RAM_BYTES = 64'h0004_0000,
+    parameter int unsigned ML_SLICE_LINES = 2048,   // 256 KB per unit, 4 MB per mega-lane
+    parameter int unsigned HBM_LAT        = 24,
+    parameter int unsigned HBM_SIM_MB     = 16
 )(
-    input  logic                   clk,
-    input  logic                   rst_n,
-    // Preload interface (broadcast or per-unit before reset release)
-    input  logic [NUM_UNITS-1:0]   load_en_i,
-    input  logic [63:0]            load_addr_i,
-    input  logic [63:0]            load_data_i,
-    input  logic [63:0]            tohost_addr_i,
-    // Mega-lane mesh request/response ports
-    input  logic [NUM_UNITS-1:0]   unit_req_valid_i,
-    input  logic [63:0]            unit_req_addr_i  [NUM_UNITS],
-    input  logic                   unit_req_we_i    [NUM_UNITS],
-    input  logic [63:0]            unit_req_wdata_i [NUM_UNITS],
-    output logic [NUM_UNITS-1:0]   unit_rsp_valid_o,
-    output logic [63:0]            unit_rsp_rdata_o [NUM_UNITS],
-    // Per-unit status & console outputs
-    output logic [NUM_UNITS-1:0]   unit_exit_valid_o,
-    output logic [63:0]            unit_exit_val_o  [NUM_UNITS],
-    output logic [NUM_UNITS-1:0]   unit_uart_valid_o,
-    output logic [7:0]             unit_uart_data_o [NUM_UNITS],
-    output logic [63:0]            megalane_hits_o,
-    output logic [63:0]            hbm_misses_o
+    input  logic                  clk,
+    input  logic                  rst_n,
+    // testbench preloads (before reset is released)
+    input  logic [NUM_UNITS-1:0]  unit_load_en_i,
+    input  logic                  host_load_en_i,
+    input  logic                  dctrl_load_en_i,
+    input  logic                  hbm_load_en_i,
+    input  logic [63:0]           load_addr_i,
+    input  logic [63:0]           load_data_i,
+    input  logic [63:0]           host_tohost_addr_i,
+    // the host's exit and consoles
+    output logic                  host_exit_valid_o,
+    output logic [63:0]           host_exit_val_o,
+    output logic                  host_uart_valid_o,
+    output logic [7:0]            host_uart_data_o,
+    output logic                  dctrl_uart_valid_o,
+    output logic [7:0]            dctrl_uart_data_o,
+    output logic [NUM_UNITS-1:0]  unit_uart_valid_o,
+    output logic [7:0]            unit_uart_data_o [NUM_UNITS],
+    output logic [NUM_UNITS-1:0]  unit_running_o,
+    output logic [NUM_UNITS-1:0]  unit_exited_o,
+    // telemetry
+    output logic [63:0]           ml_hits_o,
+    output logic [63:0]           ml_misses_o,
+    output logic [63:0]           ml_writebacks_o,
+    output logic [63:0]           hbm_reads_o,
+    output logic [63:0]           hbm_writes_o,
+    output logic [63:0]           hbm_oob_o
 );
-    logic [NUM_UNITS-1:0] unit_req_ready;
-    logic [3:0]           hbm_req_valid;
-    logic [63:0]          hbm_req_addr [4];
-    logic [3:0]           hbm_req_we;
-    logic [63:0]          hbm_req_wdata [4];
-    logic [3:0]           hbm_rsp_valid;
-    logic [63:0]          hbm_rsp_rdata [4];
+    localparam logic [63:0] HBM_WIN   = 64'h40_0000_0000;
+    localparam logic [63:0] HBM_SIZE  = 64'h10_0000_0000;   // 64 GB
+    localparam logic [63:0] UREG_WIN  = 64'h7F_0000_0000;
+    localparam logic [63:0] UCTL_WIN  = 64'h100_0000_0000;
+    localparam logic [63:0] BCAST_WIN = 64'h200_0000_0000;
+    localparam logic [63:0] INFO_WIN  = 64'h300_0000_0000;
+    localparam logic [1:0]  OP_RD = 2'd0, OP_WR = 2'd1, OP_CLEAN = 2'd2, OP_FLUSH = 2'd3;
+    localparam int unsigned RW = (NUM_UNITS < ROW_UNITS) ? NUM_UNITS : ROW_UNITS;
 
-    wire _unused_die = &{1'b0, unit_req_ready, hbm_req_we, hbm_req_wdata[0][0], hbm_req_wdata[1][0], hbm_req_wdata[2][0], hbm_req_wdata[3][0]};
+    // ---------------- per-unit control state ----------------
+    logic [NUM_UNITS-1:0] run, exited, ld_en;
+    logic [63:0]          ld_addr   [NUM_UNITS];
+    logic [63:0]          ld_data   [NUM_UNITS];
+    logic [63:0]          mbox_to   [NUM_UNITS];
+    logic [63:0]          mbox_from [NUM_UNITS];
+    logic [63:0]          exit_val  [NUM_UNITS];
+    logic [NUM_UNITS-1:0] u_exit_valid;
+    logic [63:0]          u_exit_val [NUM_UNITS];
+    assign unit_running_o = run;
+    assign unit_exited_o  = exited;
 
-    assign hbm_rsp_valid = hbm_req_valid;
+    // ---------------- unit die ports ----------------
+    logic [NUM_UNITS-1:0] ux_req, ux_we, ux_ready;
+    logic [63:0]          ux_addr  [NUM_UNITS];
+    logic [63:0]          ux_wdata [NUM_UNITS];
+    logic [7:0]           ux_wmask [NUM_UNITS];
+    logic [63:0]          ux_rdata [NUM_UNITS];
+
+    // mesh unit ports
+    logic [NUM_UNITS-1:0] m_req, m_rsp;
+    logic [1:0]           m_op    [NUM_UNITS];
+    logic [35:0]          m_addr  [NUM_UNITS];
+    logic [63:0]          m_rdata [NUM_UNITS];
+
+    // unit-side register accesses answer one cycle later
+    logic [NUM_UNITS-1:0] ur_rsp;
+    logic [63:0]          ur_rdata [NUM_UNITS];
+
+    function automatic logic ux_is_mesh(input logic [63:0] a, input logic we);
+        return (a >= HBM_WIN && a < HBM_WIN + HBM_SIZE) ||
+               (we && (a == UREG_WIN + 64'h10 || a == UREG_WIN + 64'h18));
+    endfunction
+
     always_comb begin
-        for (int s = 0; s < 4; s++) hbm_rsp_rdata[s] = hbm_req_addr[s];
+        for (int u = 0; u < NUM_UNITS; u++) begin
+            logic [63:0] a;
+            a          = ux_addr[u];
+            m_req[u]   = ux_req[u] && ux_is_mesh(a, ux_we[u]);
+            m_op[u]    = (a == UREG_WIN + 64'h10) ? OP_CLEAN : (a == UREG_WIN + 64'h18) ? OP_FLUSH :
+                         ux_we[u] ? OP_WR : OP_RD;
+            m_addr[u]  = (a >= HBM_WIN && a < HBM_WIN + HBM_SIZE) ? 36'(a - HBM_WIN) : ux_wdata[u][35:0];
+            ux_ready[u] = ux_is_mesh(a, ux_we[u]) ? m_rsp[u] : ur_rsp[u];
+            ux_rdata[u] = ux_is_mesh(a, ux_we[u]) ? m_rdata[u] : ur_rdata[u];
+        end
     end
 
-    megalane_mesh #(
-        .NUM_UNITS(NUM_UNITS)
-    ) u_mesh (
-        .clk              (clk),
-        .rst_n            (rst_n),
-        .unit_req_valid_i (unit_req_valid_i),
-        .unit_req_addr_i  (unit_req_addr_i),
-        .unit_req_we_i    (unit_req_we_i),
-        .unit_req_wdata_i (unit_req_wdata_i),
-        .unit_req_ready_o (unit_req_ready),
-        .unit_rsp_valid_o (unit_rsp_valid_o),
-        .unit_rsp_rdata_o (unit_rsp_rdata_o),
-        .hbm_req_valid_o  (hbm_req_valid),
-        .hbm_req_addr_o   (hbm_req_addr),
-        .hbm_req_we_o     (hbm_req_we),
-        .hbm_req_wdata_o  (hbm_req_wdata),
-        .hbm_rsp_valid_i  (hbm_rsp_valid),
-        .hbm_rsp_rdata_i  (hbm_rsp_rdata),
-        .megalane_hits_o  (megalane_hits_o),
-        .hbm_misses_o     (hbm_misses_o)
-    );
+    // ---------------- cluster die ports ----------------
+    logic [1:0]  cx_req, cx_we, cx_ready;
+    logic [63:0] cx_addr  [2];
+    logic [63:0] cx_wdata [2];
+    logic [7:0]  cx_wmask [2];
+    logic [63:0] cx_rdata [2];
+    logic [1:0]  e_req, e_rsp;
+    logic [1:0]  e_op    [2];
+    logic [35:0] e_addr  [2];
+    logic [63:0] e_rdata [2];
+    logic [1:0]  cr_rsp;
+    logic [63:0] cr_rdata [2];
 
+    function automatic logic cx_is_hbm(input logic [63:0] a);
+        return a >= HBM_WIN && a < HBM_WIN + HBM_SIZE;
+    endfunction
+
+    always_comb begin
+        for (int ci = 0; ci < 2; ci++) begin
+            e_req[ci]    = cx_req[ci] && cx_is_hbm(cx_addr[ci]);
+            e_op[ci]     = cx_we[ci] ? OP_WR : OP_RD;
+            e_addr[ci]   = 36'(cx_addr[ci] - HBM_WIN);
+            cx_ready[ci] = cx_is_hbm(cx_addr[ci]) ? e_rsp[ci] : cr_rsp[ci];
+            cx_rdata[ci] = cx_is_hbm(cx_addr[ci]) ? e_rdata[ci] : cr_rdata[ci];
+        end
+    end
+
+    // ---------------- control registers ----------------
+    // One cluster register access per cycle (round robin) and every unit's own
+    // register access, all answering the cycle after.
+    logic        cr_rr;
+    logic        cw_sel;            // a cluster register access this cycle
+    logic        cw_cs;             // from cluster cw_cs
+    logic        cw_we, cw_uctl, cw_bc;
+    logic [7:0]  cw_unit;
+    logic [31:0] cw_off;
+    logic [63:0] cw_addr, cw_wd;
+
+    always_comb begin
+        cw_sel = 1'b0;
+        cw_cs  = 1'b0;
+        for (int i = 0; i < 2; i++) begin
+            logic k;
+            k = 1'(cr_rr + 1'(i));
+            if (!cw_sel && cx_req[k] && !cx_is_hbm(cx_addr[k]) && !cr_rsp[k]) begin cw_sel = 1'b1; cw_cs = k; end
+        end
+        cw_addr = cx_addr[cw_cs];
+        cw_wd   = cx_wdata[cw_cs];
+        cw_we   = cw_sel && cx_we[cw_cs];
+        cw_uctl = cw_addr >= UCTL_WIN && cw_addr < BCAST_WIN + 64'h1_0000_0000;
+        cw_bc   = cw_addr >= BCAST_WIN;
+        cw_unit = cw_addr[39:32];
+        cw_off  = cw_addr[31:0];
+    end
+
+    function automatic logic [63:0] uctl_read(input int unsigned u, input logic [31:0] off);
+        case (off)
+            32'h00: return {63'd0, run[u]};
+            32'h08: return ld_addr[u];
+            32'h18: return mbox_to[u];
+            32'h20: return mbox_from[u];
+            32'h28: return {62'd0, exited[u], run[u]};
+            32'h30: return exit_val[u];
+            default: return 64'd0;
+        endcase
+    endfunction
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            cr_rsp      <= '0;
+            cr_rr       <= 1'b0;
+            cr_rdata[0] <= '0;
+            cr_rdata[1] <= '0;
+        end else begin
+            cr_rsp <= '0;
+            if (cw_sel) begin
+                cr_rr          <= ~cw_cs;
+                cr_rsp[cw_cs]  <= 1'b1;
+                cr_rdata[cw_cs] <= '0;
+                if (!cw_we && cw_uctl && !cw_bc && 32'(cw_unit) < NUM_UNITS) begin
+                    cr_rdata[cw_cs] <= uctl_read(32'(cw_unit), cw_off);
+                end else if (!cw_we && cw_addr >= INFO_WIN && cw_addr < INFO_WIN + 64'h1000) begin
+                    case (cw_addr[11:0])
+                        12'h000: cr_rdata[cw_cs] <= 64'(NUM_UNITS);
+                        12'h008: cr_rdata[cw_cs] <= 64'(RW);
+                        12'h010: cr_rdata[cw_cs] <= 64'(UNIT_LANES);
+                        12'h018: cr_rdata[cw_cs] <= 64'(HOST_HARTS);
+                        12'h020: cr_rdata[cw_cs] <= 64'(DCTRL_HARTS);
+                        default: cr_rdata[cw_cs] <= '0;
+                    endcase
+                end
+            end
+        end
+    end
+
+    // each unit's registers
+    genvar gu;
+    generate
+        for (gu = 0; gu < NUM_UNITS; gu++) begin : gen_uregs
+            wire mine = cw_we && cw_uctl && (cw_bc || 32'(cw_unit) == gu);
+            wire uacc = ux_req[gu] && !ux_is_mesh(ux_addr[gu], ux_we[gu]) && !ur_rsp[gu];
+            wire [63:0] uoff = ux_addr[gu] - UREG_WIN;
+            always_ff @(posedge clk or negedge rst_n) begin
+                if (!rst_n) begin
+                    run[gu]       <= 1'b0;
+                    exited[gu]    <= 1'b0;
+                    ld_en[gu]     <= 1'b0;
+                    ld_addr[gu]   <= '0;
+                    ld_data[gu]   <= '0;
+                    mbox_to[gu]   <= '0;
+                    mbox_from[gu] <= '0;
+                    exit_val[gu]  <= '0;
+                    ur_rsp[gu]    <= 1'b0;
+                    ur_rdata[gu]  <= '0;
+                end else begin
+                    ld_en[gu]  <= 1'b0;
+                    ur_rsp[gu] <= 1'b0;
+                    if (u_exit_valid[gu] && run[gu]) begin
+                        exited[gu]   <= 1'b1;
+                        exit_val[gu] <= u_exit_val[gu];
+                    end
+                    if (mine) begin
+                        case (cw_off)
+                            32'h00: begin run[gu] <= cw_wd[0]; exited[gu] <= 1'b0; end
+                            32'h08: ld_addr[gu] <= cw_wd;
+                            32'h10: if (!run[gu]) begin
+                                        ld_en[gu]   <= 1'b1;
+                                        ld_data[gu] <= cw_wd;
+                                        ld_addr[gu] <= ld_addr[gu] + 64'd8;
+                                    end
+                            32'h18: mbox_to[gu] <= cw_wd;
+                            default: ;
+                        endcase
+                    end
+                    if (uacc) begin
+                        ur_rsp[gu] <= 1'b1;
+                        if (ux_we[gu]) begin
+                            if (uoff == 64'h08) mbox_from[gu] <= ux_wdata[gu];
+                            ur_rdata[gu] <= '0;
+                        end else begin
+                            case (uoff)
+                                64'h00:  ur_rdata[gu] <= mbox_to[gu];
+                                64'h08:  ur_rdata[gu] <= mbox_from[gu];
+                                64'h20:  ur_rdata[gu] <= 64'(gu);
+                                64'h28:  ur_rdata[gu] <= 64'(NUM_UNITS);
+                                64'h30:  ur_rdata[gu] <= 64'(RW);
+                                default: ur_rdata[gu] <= '0;
+                            endcase
+                        end
+                    end
+                end
+            end
+        end
+    endgenerate
+
+    // ---------------- units ----------------
     genvar u;
     generate
         for (u = 0; u < NUM_UNITS; u++) begin : gen_unit
-            logic                    exit_src_unused;
-            logic                    uart_rx_ready_unused;
-            logic                    lw_valid_unused;
-            logic [63:0]             lw_addr_unused;
-            logic [63:0]             lw_data_unused;
-            logic [7:0]              lw_mask_unused;
-            logic [UNIT_LANES-1:0]   lane_irq_unused;
-            logic [16*UNIT_LANES-1:0] worker_sleep_unused;
-            logic [16*UNIT_LANES-1:0] worker_retire_unused;
-            logic [UNIT_LANES:0]     core_stall_unused;
-            logic [DECODE_WIDTH-1:0] commit_valid_unused [UNIT_LANES+1];
-            logic [63:0]             minstret_unused     [UNIT_LANES+1];
+            logic                     exit_src_unused, uart_rx_ready_unused, lw_valid_unused;
+            logic [63:0]              lw_addr_unused, lw_data_unused;
+            logic [7:0]               lw_mask_unused;
+            logic [UNIT_LANES-1:0]    lane_irq_unused;
+            logic [16*UNIT_LANES-1:0] worker_sleep_unused, worker_retire_unused;
+            logic [UNIT_LANES:0]      core_stall_unused;
+            logic [DECODE_WIDTH-1:0]  commit_valid_unused [UNIT_LANES+1];
+            logic [63:0]              minstret_unused     [UNIT_LANES+1];
+            logic                     urst_n;
+            logic                     uload_en;
+            logic [63:0]              uload_addr, uload_data;
 
-            wire _unused_u = &{
-                1'b0, exit_src_unused, uart_rx_ready_unused,
-                lw_valid_unused, lw_addr_unused[0], lw_data_unused[0], lw_mask_unused[0],
-                lane_irq_unused, worker_sleep_unused, worker_retire_unused,
-                core_stall_unused, commit_valid_unused[0][0], minstret_unused[0][0]
-            };
+            assign urst_n     = rst_n && run[u];
+            assign uload_en   = unit_load_en_i[u] || ld_en[u];
+            assign uload_addr = unit_load_en_i[u] ? load_addr_i : ld_addr[u] - 64'd8;
+            assign uload_data = unit_load_en_i[u] ? load_data_i : ld_data[u];
 
             unit #(
                 .NL        (UNIT_LANES),
                 .HBM_BYTES (64'(UNIT_HBM_MB) << 20)
             ) u_unit (
                 .clk             (clk),
-                .rst_n           (rst_n),
-                .load_en_i       (load_en_i[u]),
-                .load_addr_i     (load_addr_i),
-                .load_data_i     (load_data_i),
-                .tohost_addr_i   (tohost_addr_i),
-                .exit_valid_o    (unit_exit_valid_o[u]),
+                .rst_n           (urst_n),
+                .load_en_i       (uload_en),
+                .load_addr_i     (uload_addr),
+                .load_data_i     (uload_data),
+                .tohost_addr_i   (64'd0),
+                .exit_valid_o    (u_exit_valid[u]),
                 .exit_src_o      (exit_src_unused),
-                .exit_val_o      (unit_exit_val_o[u]),
+                .exit_val_o      (u_exit_val[u]),
                 .uart_tx_valid_o (unit_uart_valid_o[u]),
                 .uart_tx_data_o  (unit_uart_data_o[u]),
                 .uart_rx_valid_i (1'b0),
@@ -117,8 +346,76 @@ module brians_supercompute_die
                 .worker_retire_o (worker_retire_unused),
                 .core_stall_o    (core_stall_unused),
                 .commit_valid_o  (commit_valid_unused),
-                .minstret_o      (minstret_unused)
+                .minstret_o      (minstret_unused),
+                .ext_req_o       (ux_req[u]),
+                .ext_we_o        (ux_we[u]),
+                .ext_addr_o      (ux_addr[u]),
+                .ext_wdata_o     (ux_wdata[u]),
+                .ext_wmask_o     (ux_wmask[u]),
+                .ext_ready_i     (ux_ready[u]),
+                .ext_rdata_i     (ux_rdata[u])
             );
         end
     endgenerate
+
+    // ---------------- mesh and HBM ----------------
+    megalane_mesh #(
+        .NUM_UNITS  (NUM_UNITS),
+        .ROW_UNITS  (ROW_UNITS),
+        .NEDGE      (2),
+        .SLICE_LINES(ML_SLICE_LINES),
+        .HBM_LAT    (HBM_LAT),
+        .HBM_SIM_MB (HBM_SIM_MB)
+    ) u_mesh (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .u_req_i        (m_req),
+        .u_op_i         (m_op),
+        .u_addr_i       (m_addr),
+        .u_wdata_i      (ux_wdata),
+        .u_wmask_i      (ux_wmask),
+        .u_rsp_o        (m_rsp),
+        .u_rdata_o      (m_rdata),
+        .e_req_i        (e_req),
+        .e_op_i         (e_op),
+        .e_addr_i       (e_addr),
+        .e_wdata_i      (cx_wdata),
+        .e_wmask_i      (cx_wmask),
+        .e_rsp_o        (e_rsp),
+        .e_rdata_o      (e_rdata),
+        .hbm_load_en_i  (hbm_load_en_i),
+        .hbm_load_addr_i(load_addr_i[35:0]),
+        .hbm_load_data_i(load_data_i),
+        .ml_hits_o      (ml_hits_o),
+        .ml_misses_o    (ml_misses_o),
+        .ml_writebacks_o(ml_writebacks_o),
+        .hbm_reads_o    (hbm_reads_o),
+        .hbm_writes_o   (hbm_writes_o),
+        .hbm_oob_o      (hbm_oob_o)
+    );
+
+    // ---------------- host and die-controller clusters ----------------
+    logic        dctrl_exit_unused;
+    logic [63:0] dctrl_exit_val_unused;
+
+    die_cluster #(.NH(HOST_HARTS), .RAM_BYTES(HOST_RAM_BYTES)) u_host (
+        .clk(clk), .rst_n(rst_n),
+        .load_en_i(host_load_en_i), .load_addr_i(load_addr_i), .load_data_i(load_data_i),
+        .tohost_addr_i(host_tohost_addr_i),
+        .exit_valid_o(host_exit_valid_o), .exit_val_o(host_exit_val_o),
+        .uart_tx_valid_o(host_uart_valid_o), .uart_tx_data_o(host_uart_data_o),
+        .ext_req_o(cx_req[0]), .ext_we_o(cx_we[0]), .ext_addr_o(cx_addr[0]), .ext_wdata_o(cx_wdata[0]),
+        .ext_wmask_o(cx_wmask[0]), .ext_ready_i(cx_ready[0]), .ext_rdata_i(cx_rdata[0])
+    );
+
+    die_cluster #(.NH(DCTRL_HARTS), .RAM_BYTES(DCTRL_RAM_BYTES)) u_dctrl (
+        .clk(clk), .rst_n(rst_n),
+        .load_en_i(dctrl_load_en_i), .load_addr_i(load_addr_i), .load_data_i(load_data_i),
+        .tohost_addr_i(64'd0),
+        .exit_valid_o(dctrl_exit_unused), .exit_val_o(dctrl_exit_val_unused),
+        .uart_tx_valid_o(dctrl_uart_valid_o), .uart_tx_data_o(dctrl_uart_data_o),
+        .ext_req_o(cx_req[1]), .ext_we_o(cx_we[1]), .ext_addr_o(cx_addr[1]), .ext_wdata_o(cx_wdata[1]),
+        .ext_wmask_o(cx_wmask[1]), .ext_ready_i(cx_ready[1]), .ext_rdata_i(cx_rdata[1])
+    );
 endmodule : brians_supercompute_die
+/* verilator lint_on UNUSEDSIGNAL */

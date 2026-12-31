@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The whole die, end to end (make die-getfactors): the testbench only preloads
+// the host's and die controllers' programs and releases reset. From there the
+// host loads every unit, puts the 3SAT instance in HBM, the die controllers
+// hand out partitions per mega-lane, the units read the instance through
+// their mega-lane caches and run it on their workers, and results come back
+// through mailboxes and HBM. The host checks the witness and ends the run
+// through tohost; this testbench checks the witness again against the instance.
+#include "Vbrians_supercompute_die.h"
+#include "verilated.h"
+#include "elf.hpp"
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifndef NUM_UNITS
+#define NUM_UNITS 4
+#endif
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    std::string dir = "build/die";
+    uint64_t maxcycles = 20000000;
+    bool verbose = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
+        if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
+        if (!strcmp(argv[i], "+verbose")) verbose = true;
+    }
+    elf::Image host, dctrl;
+    if (!elf::load(dir + "/host.elf", host) || !elf::load(dir + "/dctrl.elf", dctrl)) {
+        std::fprintf(stderr, "missing %s/host.elf or dctrl.elf (make -C sw/die)\n", dir.c_str());
+        return 1;
+    }
+
+    auto* t = new Vbrians_supercompute_die;
+    uint64_t cyc = 0;
+    auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); cyc++; };
+    t->rst_n = 0;
+    t->unit_load_en_i = 0; t->host_load_en_i = 0; t->dctrl_load_en_i = 0; t->hbm_load_en_i = 0;
+    tick();
+    auto preload = [&](const elf::Image& img, bool is_host) {
+        for (auto& s : img.segs)
+            for (size_t o = 0; o < s.bytes.size(); o += 8) {
+                uint64_t w = 0;
+                std::memcpy(&w, &s.bytes[o], std::min<size_t>(8, s.bytes.size() - o));
+                t->load_addr_i = s.addr + o;
+                t->load_data_i = w;
+                t->host_load_en_i = is_host; t->dctrl_load_en_i = !is_host;
+                tick();
+            }
+        t->host_load_en_i = 0; t->dctrl_load_en_i = 0;
+    };
+    preload(host, true);
+    preload(dctrl, false);
+    t->host_tohost_addr_i = host.tohost;
+    tick();
+    t->rst_n = 1;
+
+    std::string hline, dline, out;
+    std::vector<std::string> uline(NUM_UNITS);
+    uint64_t exitv = 0;
+    bool exited = false;
+    uint64_t first_run = 0, all_done = 0;
+    while (cyc < maxcycles && !exited) {
+        tick();
+        if (t->host_uart_valid_o) {
+            char c = (char)t->host_uart_data_o;
+            out += c;
+            if (c == '\n') { std::printf("%s", hline.c_str()); std::printf("\n"); hline.clear(); } else hline += c;
+        }
+        if (t->dctrl_uart_valid_o) {
+            char c = (char)t->dctrl_uart_data_o;
+            if (c == '\n') { std::printf("dctrl: %s\n", dline.c_str()); dline.clear(); } else dline += c;
+        }
+        if (!first_run && t->unit_running_o) first_run = cyc;
+        if (!all_done && first_run && t->unit_exited_o == ((1ULL << NUM_UNITS) - 1)) {
+            all_done = cyc;
+            if (verbose) std::printf("tb: all %d units finished, cycle %llu\n", NUM_UNITS, (unsigned long long)cyc);
+        }
+        if (t->host_exit_valid_o) { exited = true; exitv = t->host_exit_val_o; }
+    }
+
+    // check the witness the host printed against the instance, independently of the host
+    bool witness_ok = false;
+    size_t p = out.find("witness=0x");
+    if (p != std::string::npos) {
+        uint64_t z = strtoull(out.c_str() + p + 8, nullptr, 16);
+        std::ifstream f(dir + "/instance.bin", std::ios::binary);
+        std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        uint32_t nvars, ncl;
+        std::memcpy(&nvars, &b[0], 4); std::memcpy(&ncl, &b[4], 4);
+        witness_ok = b.size() >= 32 + 8 * ncl;
+        for (uint32_t c = 0; c < ncl && witness_ok; c++) {
+            int16_t l[3];
+            std::memcpy(l, &b[32 + 8 * c], 6);
+            bool s = false;
+            for (int j = 0; j < 3; j++) {
+                int v = l[j] > 0 ? l[j] - 1 : -l[j] - 1;
+                if ((l[j] > 0) == (((z >> v) & 1) != 0)) s = true;
+            }
+            witness_ok = s;
+        }
+    }
+    std::printf("tb: %d units, %llu cycles (units ran %llu-%llu); mega-lane hits %llu misses %llu write-backs %llu; "
+                "HBM reads %llu writes %llu\n",
+                NUM_UNITS, (unsigned long long)cyc, (unsigned long long)first_run, (unsigned long long)all_done,
+                (unsigned long long)t->ml_hits_o, (unsigned long long)t->ml_misses_o,
+                (unsigned long long)t->ml_writebacks_o, (unsigned long long)t->hbm_reads_o,
+                (unsigned long long)t->hbm_writes_o);
+    bool ok = exited && exitv == 1 && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
+              t->unit_exited_o == ((1ULL << NUM_UNITS) - 1);
+    if (!ok)
+        std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx\n", exited,
+                    (unsigned long long)exitv, witness_ok, (unsigned long long)t->hbm_oob_o,
+                    (unsigned long long)t->unit_exited_o);
+    else
+        std::printf("tb: PASS\n");
+    delete t;
+    return ok ? 0 : 1;
+}

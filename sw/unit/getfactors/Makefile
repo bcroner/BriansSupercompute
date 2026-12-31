@@ -16,7 +16,6 @@ else
 	$(RVGCC) $(WFLAGS) -Wl,--no-warn-rwx-segments -T link.ld entry.S worker_sat3.c -o $(OUT)/worker_sat3.elf
 	$(RVOBJCP) -O binary $(OUT)/worker_sat3.elf $(OUT)/worker_sat3.bin
 	@ls -lh $(OUT)/worker_sat3.bin
-	$(RVGCC) $(WFLAGS) -DNL=$(UNIT_LANES) -Wl,--no-warn-rwx-segments -T die_link.ld die_sat3_unit.S -o $(OUT)/die_sat3_unit.elf
 	cp $(OUT)/worker_sat3.bin .
 	$(RVGCC) $(UFLAGS) -Wl,--no-warn-rwx-segments getfactors_lanerun.c -o $(OUT)/getfactors_lanerun
 	rm -f worker_sat3.bin
