@@ -85,17 +85,18 @@ are correct, with the job and its results in HBM. 136 million cycles; all 448
 million controller instructions, OpenSBI and kernel included, checked one by
 one against the reference model.
 
-17 controllers: the per-controller cost (150-200 KB) now comes out of HBM, so
-a full unit's Linux has room. At full size the bare-metal unit test passes
-(`make unit-test UNIT_LANES=16`: 17 controllers, 16 lanes, 256 workers, every
-lane driven at once, twice, jobs in RAM and HBM; 94 thousand cycles, 1.2
-million controller instructions checked). Linux at full size is not
-simulated: the full unit runs at about 385 cycles per second here (the 3-
-controller unit at 19,000), so a boot of about 100 million cycles would take
-three days. The 17-controller image builds (`build.sh 16`) and starts; it is
-checked in as `prebuilt/unit16-fw_payload.bin` so the full-size boot can run
-on any machine with Verilator: `make unit-linux-full` (on a Mac,
-`caffeinate -i make unit-linux-full`, console in `build/unit16-linux.log`).
+**Full unit** (`make unit-linux-full`, log in
+[`docs/logs/unit16-linux-boot.log`](logs/unit16-linux-boot.log), run on a
+MacBook Air M5 in about 24 hours): SMP Linux on all 17 controllers (`smp:
+Brought up 1 node, 17 CPUs`), 8 MB + 64 MB (48 MB total, 42 MB free after
+boot), with 16 lanes and 256 workers. From the shell, 16 `lanerun` processes
+drive all 16 lanes at once, then one process drives them all again in reverse
+order; all 512 worker results and doorbells are correct. 324.7 million
+cycles; all 3.51 billion controller instructions, OpenSBI and kernel
+included, checked one by one against the reference model.
+
+The bare-metal unit test also passes at full size (`make unit-test
+UNIT_LANES=16`: 94 thousand cycles, 1.2 million controller instructions).
 
 ## Tests
 
