@@ -341,7 +341,7 @@ die-linux:
 	$(MAKE) die-linux-run NUM_UNITS=2 ROW_UNITS=2 UNIT_LANES=1
 
 die-linux-run: $(DSIM) die-sw
-	sh sw/die/linux/build.sh $(HOST_HARTS) $(DCTRL_HARTS) $(DL)
+	sh sw/die/linux/build-job.sh $(HOST_HARTS) $(DCTRL_HARTS) $(DL)
 	$(DSIM) +maxcycles=$(LINUX_CYCLES) +linux +dir=$(DL) \
 	  +host_bin=$(DL)/host-fw_payload.bin@0x80000000 +host_bin=$(DL)/host-initramfs.cpio.gz@0x81800000 \
 	  +dctrl_bin=$(DL)/dctrl-fw_payload.bin@0x80000000 +dctrl_bin=$(DL)/dctrl-initramfs.cpio.gz@0x81800000

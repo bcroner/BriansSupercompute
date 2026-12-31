@@ -4,7 +4,7 @@
 # device tree embedded) and an initramfs whose /init is the die program as a
 # Linux user program (sw/die/host.c, sw/die/dctrl.c built with DIE_LINUX).
 #
-#   sw/die/linux/build.sh HOST_HARTS DCTRL_HARTS [WORKDIR]   (default 1 3 build/die-linux)
+#   sw/die/linux/build-job.sh HOST_HARTS DCTRL_HARTS [WORKDIR]   (default 1 3 build/die-linux)
 #   make die-linux
 #
 # Memory in each cluster's 32 MB: OpenSBI at 0x8000_0000 with the kernel at
