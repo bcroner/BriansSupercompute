@@ -352,7 +352,7 @@ anonymous shared mapping, as the bare-metal hart `k + 1` runs mega-lane `k`.
 |---|---|
 | kernel (one for both clusters) | `sw/die/linux/build-kernel.sh`: the unit's configuration, no built-in initramfs, plus the drivers |
 | device trees | `sw/die/linux/gen_dts.py`: the cluster's harts, its RAM, CLINT, PLIC, 16550, finisher, the units and the PCIe link, the initramfs |
-| firmware, initramfs | `sw/die/linux/build.sh`: an OpenSBI `fw_payload` per cluster with its device tree, and `/init` |
+| firmware, initramfs | `sw/die/linux/build-job.sh`: an OpenSBI `fw_payload` per cluster with its device tree, and `/init` |
 | user space | `sw/die/linux/dl.h` with `sw/die/host.c`, `sw/die/dctrl.c` |
 
 Memory in each cluster: OpenSBI at `0x8000_0000` with the kernel at
@@ -400,6 +400,83 @@ Full log: [`logs/die-linux.log`](logs/die-linux.log). The spec asks for a full
 distribution on the host and StripperOS's micro profile on the die controllers;
 what boots here is the unit's slimmed kernel with the die program as `/init`,
 which is what fits a simulation.
+
+## Linux on the clusters (spec 6.1 and 6.2)
+
+Both clusters are the same module (`rtl/die/die_cluster.sv`) and both now carry
+what Linux needs: NH BriansRISCV harts with Sv39, RAM at `0x8000_0000` (32 MB
+for the host, 16 MB for the die controllers by default), a CLINT, a **PLIC** at
+`0x0C00_0000` with the console on source 1, and a 16550 at `0x1000_0000` with
+**console input** as well as output.
+
+`sw/die/linux/` builds the images, the same way `sw/unit/linux/` builds the
+unit's: OpenSBI with the kernel and its initramfs as payload, so a cluster boots
+from one binary at `0x8000_0000` with nothing else attached. Two profiles:
+
+| | harts | RAM | user space |
+|---|---|---|---|
+| `host` | 4 on the die | 32 MB | the BusyBox applets of a small distro base (spec 6.1) |
+| `dctrl` | 16 + 1 on the die | 16 MB | the StripperOS micro profile: what a controller needs to start, report and run its jobs (spec 6.2) |
+
+`sw/die/linux/gen_dts.py` writes the device tree for either. The die fabric
+windows (HBM, the unit control windows, the die information window, the PCIe
+root complex) are described as nodes but not given to Linux as memory, so user
+space can find and map them through `/dev/mem`, the way the unit's `lanerun`
+maps the lane registers.
+
+### Booting it
+
+```
+make cluster-linux          # the host profile on the cluster module alone
+make cluster-linux-dctrl    # the die-controller profile, on DCTRL_HARTS harts
+make die-linux              # the same image on the whole die
+```
+
+`cluster-linux` verilates `die_cluster` on its own and boots it: the kernel,
+user space, the PLIC and the console both ways, ending with a command typed at
+the shell and answered.
+
+| profile | harts | cycles to its shell | log |
+|---|---|---|---|
+| host | 1 (the simulated shape) | 53,540,373 | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
+| dctrl | 3 (one per mega-lane here, SMP) | 46,482,516 | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
+
+About ten minutes each here. The controller profile brings up its secondary
+harts on the way (`smp: Brought up 1 node, 3 CPUs`), which is the part of the
+boot the host profile at one hart does not exercise.
+
+Unlike the unit's build, the clusters' kernels use FLATMEM: a cluster's RAM is
+one contiguous region, so there is no 2 GB hole whose `struct page`s SPARSEMEM
+was there to avoid, and at 16 MB SPARSEMEM cannot even allocate its section map
+-- the controller profile first panicked in `memblocks_present` asking for 16 MB
+on a 16 MB cluster.
+
+`die-linux` runs the same image on the whole die, which is the real thing but
+tens of hours of simulation: the die's units are evaluated every cycle even
+while they are held in reset, so the boot costs roughly as much per cycle as a
+getfactors run and needs a hundred times the cycles. The cluster is the same
+RTL in both, which is why the block-level boot is the one that is run.
+
+### A shell on a cluster (`make cluster-linux`, `make cluster-linux-dctrl`)
+
+`sw/die/linux/build.sh` builds the other kind of image: the same kernel and
+drivers with a BusyBox shell in place of the job, in one binary (OpenSBI, kernel,
+initramfs) at `0x8000_0000`. Two profiles: `host`, the applets of a small distro
+base (32 MB), and `dctrl`, the StripperOS micro profile with what a controller
+needs to start, report and run its jobs (16 MB). `tb/tb_cluster.cpp` boots
+`rtl/die/die_cluster.sv` by itself, with the die port answering zeros (so the
+units' driver finds no units and says so), types a command on the console and
+waits for the answer. That covers the PLIC, the console both ways and, with three
+harts, SMP bring-up. `make die-linux-shell` boots the host's shell on the whole
+die, where both devices are there.
+
+The clusters' kernels use FLATMEM, unlike the unit's: a cluster's RAM is one
+contiguous region, and at 16 MB SPARSEMEM cannot even allocate its section map.
+
+| profile | harts | cycles to an answered command | log |
+|---|---|---|---|
+| host | 1 | @HC@ | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
+| dctrl | 3 | @DC@ | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
 
 ## Not done here
 

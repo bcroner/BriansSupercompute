@@ -7,7 +7,7 @@
 //   * RAM, RAM_BYTES at 0x8000_0000 (behavioral; preloaded before reset).
 //   * PLIC 0x0C00_0000: source 1 the UART, 2 the units' events (docs/die.md), 3 the
 //     PCIe link (host cluster).
-//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000, finisher 0x0010_0000 and an
+//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000 (console in and out), finisher 0x0010_0000 and an
 //     optional tohost word.
 //   * PCIe root-complex registers at 0x2000_0000 (4 KB) on the host cluster
 //     (HAS_PCIE), routed off the cluster like the die port.
@@ -15,7 +15,8 @@
 //     fabric (docs/die.md: HBM, unit control windows, die information),
 //     uncached, one doubleword at a time, the waiting tile holding its grant.
 //
-// Runs bare metal (make die-getfactors) and Linux (make die-linux).
+// Runs bare metal (make die-getfactors) and Linux (make die-linux on the die,
+// make cluster-linux on its own).
 /* verilator lint_off UNUSEDSIGNAL */
 /* verilator lint_off LATCH */
 module die_cluster
@@ -40,6 +41,9 @@ module die_cluster
     output logic [63:0] exit_val_o,
     output logic        uart_tx_valid_o,
     output logic [7:0]  uart_tx_data_o,
+    input  logic        uart_rx_valid_i,
+    input  logic [7:0]  uart_rx_data_i,
+    output logic        uart_rx_ready_o,
     output logic        ext_req_o,
     output logic        ext_we_o,
     output logic [63:0] ext_addr_o,
@@ -222,11 +226,10 @@ module die_cluster
     endfunction
 
     wire uart_sel = any && !t_line[g] && ga >= UART && ga < UART + 64'h8;
-    logic uart_rx_ready_unused;
     uart16550 u_uart (
         .clk(clk), .rst_n(rst_n), .req_i(uart_sel), .we_i(t_we[g]), .wdata_i(t_wdata[g]), .mask_i(t_wmask[g]),
         .rdata_o(uart_rdata), .irq_o(uart_irq), .tx_valid_o(uart_tx_valid_o), .tx_data_o(uart_tx_data_o),
-        .rx_valid_i(1'b0), .rx_data_i(8'd0), .rx_ready_o(uart_rx_ready_unused)
+        .rx_valid_i(uart_rx_valid_i), .rx_data_i(uart_rx_data_i), .rx_ready_o(uart_rx_ready_o)
     );
 
     wire plic_sel = any && !t_line[g] && ga >= PLIC && ga < PLIC + 64'h400_0000;

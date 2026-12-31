@@ -2,21 +2,26 @@
 """Device tree for one of the die's clusters running Linux (spec 6.1, 7.5): the
 host cluster or the die controllers.
 
-    gen_dts.py NAME HARTS RAM_MB INITRD_START INITRD_END > cluster.dts
+    gen_dts.py host|dctrl HARTS RAM_MB [INITRD_START INITRD_END] > cluster.dts
 
 The cluster has NH BriansRISCV harts, its own RAM at 0x8000_0000, a CLINT, a
 PLIC, a 16550 UART and a finisher (power off). The die's windows (HBM, unit
 control windows, die information) and, on the host, the PCIe root complex
 belong to the drivers of driver/bsc_die.c. The die controllers watch their
-units by polling, so their node has no interrupt. The initramfs is loaded by
-the testbench at INITRD_START, beside the kernel.
+units by polling, so their node has no interrupt. With INITRD_START the
+initramfs is loaded there by the testbench, beside the kernel (build-job.sh);
+without it, it is in the kernel image (build.sh).
 
 threads-max and swiotlb as for the unit (sw/unit/linux/gen_dts.py).
 """
 import sys
 
 name, nh, ram_mb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-i0, i1 = int(sys.argv[4], 0), int(sys.argv[5], 0)
+initrd = ""
+if len(sys.argv) > 5:
+    initrd = f"""
+        linux,initrd-start = <0x0 0x{int(sys.argv[4], 0):08x}>;
+        linux,initrd-end = <0x0 0x{int(sys.argv[5], 0):08x}>;"""
 ram = ram_mb << 20
 cpus, clint, plic = [], [], []
 for h in range(nh):
@@ -57,9 +62,7 @@ print(f"""/dts-v1/;
 
     chosen {{
         bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce";
-        stdout-path = "/soc/serial@10000000";
-        linux,initrd-start = <0x0 0x{i0:08x}>;
-        linux,initrd-end = <0x0 0x{i1:08x}>;
+        stdout-path = "/soc/serial@10000000";{initrd}
     }};
 
     cpus {{

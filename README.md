@@ -396,7 +396,9 @@ stops and watches the units and carries their consoles both ways;
 `/dev/bscpcie` trains the link to BriansArch and runs its mailbox, memory window
 and DMA. The host loads the units, sets their clocks and runs the whole
 getfactors job through them; the die controllers run a process per mega-lane,
-each on a CPU of its own. Not done: the units' network (virtio-net), and a full
+each on a CPU of its own. The same kernel also boots to a BusyBox shell in two
+profiles, a small distro base for the host and a StripperOS micro profile for the
+die controllers (`make cluster-linux`, `make cluster-linux-dctrl`). Not done: the units' network (virtio-net), and a full
 distribution - the kernel is the unit's slimmed one.
 
 ## 8. Estimates
