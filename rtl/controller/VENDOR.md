@@ -15,6 +15,13 @@ testbench can mirror lane write-backs into the model memory.
 
 Fix bugs in BriansRISCV first and copy them here, so the two stay the same.
 
+`mem/l1i_cache.sv` and the arrangement of `riscv_soc_tile.sv` (two L1s sharing
+one bus port) come from BriansChip (`rtl/cpu/`), at 8 KB, with three changes:
+the core says when a fetch address is one that translation and PMP allow
+(`imem_req_o` on `riscv_mclass_top.sv`), so no line is read from anywhere else;
+the tile's arbiter lets go if the cache that holds it withdraws; and `MEM2` is
+split into where page tables may live and what the L1D caches.
+
 ## Local change, to go into BriansRISCV
 
 `backend/rob_640.sv`: an interrupt no longer preempts a load or store at the

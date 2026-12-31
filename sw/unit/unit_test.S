@@ -12,6 +12,10 @@
 # (through its lane's cache) and rings its doorbell with id. The first run's
 # job and results are in unit RAM, the second run's in the HBM partition.
 # Hart 0 also checks loads, stores, AMOs and LR/SC in HBM (both ends of it).
+# Every controller also adds to two counters in HBM, one with LR/SC and one with
+# AMOs, against the others and the lanes; computes f with a copy that runs from
+# HBM; and hart 0 rewrites code in HBM and runs it, then runs in S mode with its
+# page table in HBM.
 # Device writes are followed by fence o,i before a device read (RVWMO: an
 # OoO controller may otherwise read before the write is performed).
 # Pass: finisher 0x5555. Fail: finisher 0x3333 | line << 16 (tohost-style: line of the failed check).
@@ -26,6 +30,7 @@
     .equ DB_VAL,   0x100
     .equ FINISHER, 0x00100000
     .equ ROUNDS,   300
+    .equ ADDS,     40
 
 #ifndef NL
 #define NL 2
@@ -47,6 +52,7 @@ _start:
     li    s2, LANES
     slli  t0, s1, 20
     add   s2, s2, t0              # s2 = this lane's registers
+    call  hbm_shared
     li    s6, 2                   # runs
 run_lane:
     # clear this lane's result words (the lane's cache holds none of them: it was
@@ -127,6 +133,9 @@ fail_result: FAIL
 fail_dbval:  FAIL
 fail_w1c:    FAIL
 fail_hbm:    FAIL
+fail_counter: FAIL
+fail_code:   FAIL
+fail_smode:  FAIL
 fail:
     slli  a0, a0, 16
     li    t0, 0x3333
@@ -136,6 +145,7 @@ fail:
 1:  j     1b
 
 unit_controller:
+    call  hbm_shared
     li    s1, 0
     ld    s2, ptr_hbm_lo
     li    s3, HBM_BYTES - 64
@@ -165,10 +175,105 @@ unit_controller:
     li    t1, NL
 1:  ld    t2, 0(t0)
     bne   t2, t1, 1b
+
+    # the counters every controller added to
+    ld    t0, ptr_counters
+    li    t1, (NL + 1) * ADDS
+    ld    t2, 0(t0)
+    bne   t2, t1, fail_counter
+    ld    t2, 8(t0)
+    bne   t2, t1, fail_counter
+
+    # code in HBM, rewritten and run again
+    ld    s4, ptr_patch
+    jalr  s4
+    li    t0, 1
+    bne   a0, t0, fail_code
+    lw    t0, 8(s4)               # the replacement instruction
+    sw    t0, 0(s4)
+    fence.i
+    jalr  s4
+    li    t0, 2
+    bne   a0, t0, fail_code
+
+    # S mode, its page table in HBM: 1 GB identity pages for the devices, RAM and HBM
+    ld    s4, ptr_root
+    li    t0, 0xCF                # V R W X A D
+    sd    t0, 0(s4)
+    li    t1, 0x20000000          # 0x8000_0000 >> 2
+    or    t1, t1, t0
+    sd    t1, 16(s4)
+    li    t1, 0x40000000          # 0x1_0000_0000 >> 2
+    or    t1, t1, t0
+    sd    t1, 32(s4)
+    li    t0, -1
+    csrw  pmpaddr0, t0
+    li    t0, 0x1F
+    csrw  pmpcfg0, t0
+    srli  t1, s4, 12
+    li    t0, 8
+    slli  t0, t0, 60
+    or    t0, t0, t1
+    csrw  satp, t0
+    sfence.vma
+    la    t0, 3f
+    csrw  mtvec, t0
+    la    t0, 2f
+    csrw  mepc, t0
+    li    t0, 3 << 11
+    csrc  mstatus, t0
+    li    t0, 1 << 11
+    csrs  mstatus, t0
+    mret
+2:  li    a1, 5                   # S mode: run f from HBM, store there, come back
+    ld    t0, ptr_f_hbm
+    jalr  t0
+    ld    t1, ptr_counters
+    sd    a0, 16(t1)
+    ecall
+    .align 2
+3:  csrr  t0, mcause
+    li    t1, 9                   # ecall from S
+    bne   t0, t1, fail_smode
+    csrw  satp, zero
+    sfence.vma
+    li    a1, 5
+    call  f
+    ld    t1, ptr_counters
+    ld    t2, 16(t1)
+    bne   t2, a0, fail_smode
+
     li    t0, 0x5555
     li    t1, FINISHER
     sw    t0, 0(t1)
 2:  j     2b
+
+# Every controller at once, on HBM: ADDS increments with LR/SC, ADDS with
+# amoadd, then f from its copy in HBM against f from RAM.
+hbm_shared:
+    mv    s11, ra
+    ld    t0, ptr_counters
+    li    t1, ADDS
+1:  lr.d  t2, (t0)
+    addi  t2, t2, 1
+    sc.d  t3, t2, (t0)
+    bnez  t3, 1b
+    addi  t1, t1, -1
+    bnez  t1, 1b
+    addi  t0, t0, 8
+    li    t1, ADDS
+    li    t2, 1
+2:  amoadd.d zero, t2, (t0)
+    addi  t1, t1, -1
+    bnez  t1, 2b
+    csrr  a1, mhartid
+    ld    t0, ptr_f_hbm
+    jalr  t0
+    mv    s10, a0
+    call  f
+    bne   a0, s10, fail_code
+    mv    ra, s11
+    ret
 
 # a0 = f(a1): sum over i < ROUNDS of (i * id) xor (i >> 1); RV64IM only (controllers and workers)
 f:
@@ -222,6 +327,10 @@ results:    .fill 16 * NL_MAX, 8, 0
 ptr_job_hbm:     .dword job_hbm
 ptr_results_hbm: .dword results_hbm
 ptr_hbm_lo:      .dword hbm_lo
+ptr_counters:    .dword counters
+ptr_f_hbm:       .dword f_hbm
+ptr_patch:       .dword patch
+ptr_root:        .dword root
 
     .section .hbm, "awx"
 hbm_lo:      .fill 16, 8, 0
@@ -230,3 +339,26 @@ job_hbm:
     JOB results_hbm
     .align 7
 results_hbm: .fill 16 * NL_MAX, 8, 0
+counters:    .fill 16, 8, 0
+    .align 2
+f_hbm:                            # f, to run from HBM
+    li    a0, 0
+    li    t5, 0
+    li    t6, ROUNDS
+1:  mul   t3, t5, a1
+    srli  t4, t5, 1
+    xor   t3, t3, t4
+    add   a0, a0, t3
+    addi  t5, t5, 1
+    bne   t5, t6, 1b
+    ret
+    .option push
+    .option norvc
+    .align 6
+patch:                            # returns 1; with its first word replaced by its third, 2
+    li    a0, 1
+    ret
+    li    a0, 2
+    .option pop
+    .align 12
+root:        .fill 512, 8, 0

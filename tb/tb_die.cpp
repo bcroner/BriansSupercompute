@@ -28,10 +28,10 @@ int main(int argc, char** argv) {
     uint64_t maxcycles = 20000000;
     bool verbose = false;
     // Linux on the clusters (make die-linux): raw images FILE@ADDR loaded into a
-    // cluster's RAM in place of its bare-metal ELF, and the tohost word its
-    // user space writes (sw/die/linux/dl.h)
+    // cluster's RAM in place of its bare-metal ELF; the run ends when the host
+    // powers off (its finisher) and its user space must have printed PASS
     std::vector<std::pair<std::string, uint64_t>> host_bins, dctrl_bins;
-    uint64_t tohost_arg = 0;
+    bool linux_run = false;
     auto bin_arg = [](const char* a) {
         std::string s(a);
         size_t at = s.rfind('@');
@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "+host_bin=", 10)) host_bins.push_back(bin_arg(argv[i] + 10));
         if (!strncmp(argv[i], "+dctrl_bin=", 11)) dctrl_bins.push_back(bin_arg(argv[i] + 11));
-        if (!strncmp(argv[i], "+tohost=", 8)) tohost_arg = strtoull(argv[i] + 8, nullptr, 0);
+        if (!strcmp(argv[i], "+linux")) linux_run = true;
         if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "missing %s/host.elf or dctrl.elf (make -C sw/die)\n", dir.c_str());
         return 1;
     }
-    if (tohost_arg) host.tohost = tohost_arg;
+    if (linux_run) host.tohost = 0;
 
     auto* t = new Vbrians_supercompute_die;
     uint64_t cyc = 0;
@@ -166,7 +166,8 @@ int main(int argc, char** argv) {
     const uint64_t denied_want = 2ULL * (uint64_t)(NUM_UNITS - held_n);
     std::printf("tb: partition accesses refused %llu (want %llu)\n",
                 (unsigned long long)t->part_denied_o, (unsigned long long)denied_want);
-    bool ok = exited && exitv == 1 && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
+    const bool host_ok = linux_run ? exitv == 0 && out.find("DIE-GETFACTORS PASS") != std::string::npos : exitv == 1;
+    bool ok = exited && host_ok && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
               held_ok && held_n == host_held && t->part_denied_o == denied_want;
     if (!ok)
         std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx held=0x%llx "

@@ -20,6 +20,9 @@ typedef short         i16;
 #define U_STATUS    0x28        // bit 0 running, bit 1 exited
 #define U_EXIT_VAL  0x30
 #define U_CLKDIV    0x38        // bits 7:0 clock divisor (reference / (d + 1)), bit 8 gate (spec 5.5)
+#define U_CONSOLE   0x40        // read: next character the unit printed (bit 8: valid); write: one for its UART
+#define U_EVENT     0x48        // bit 0 exited, bit 1 MBOX_OUT written (write 1 to clear), bit 2 console
+#define U_EVENT_EN  0x50        // which interrupt the asking cluster, PLIC source 2
 
 // die information
 #define I_NUM_UNITS 0x00
@@ -29,6 +32,7 @@ typedef short         i16;
 #define I_DCTRL     0x20
 #define I_PART_BASE 0x28        // the units' HBM partitions start here (HBM offset)
 #define I_PART_BYTES 0x30       // each unit's partition
+#define I_EVENTS    0x40        // units with an enabled event, 64 per doubleword
 
 // job layout in HBM (offsets from the start of HBM)
 #define J_INSTANCE  0x00000UL   // sat3_header_t, then the clauses

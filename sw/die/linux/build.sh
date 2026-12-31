@@ -8,8 +8,8 @@
 #   make die-linux
 #
 # Memory in each cluster's 32 MB: OpenSBI at 0x8000_0000 with the kernel at
-# 0x8020_0000, the initramfs at 0x8180_0000, the device tree at 0x81F0_0000,
-# the tohost page at 0x81FF_F000. Needs build-kernel.sh run first, make -C
+# 0x8020_0000, the initramfs at 0x8180_0000 and the device tree at 0x81F0_0000.
+# Needs build-kernel.sh run first, make -C
 # sw/die (the unit programs and the instance), riscv64-linux-gnu-gcc, dtc.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ cp "$D/instance.bin" "$W/instance.bin"     # the testbench checks the witness ag
 
 for c in host dctrl; do
     if [ $c = host ]; then NH=$NHOST; else NH=$NDCTRL; fi
-    printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "nod /dev/mem 0600 0 0 c 1 1" "dir /proc 0755 0 0" \
+    printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "dir /proc 0755 0 0" \
         "file /init $W/$c-init 0755 0 0" > "$W/$c-initramfs.list"
     "$W/kbuild/usr/gen_init_cpio" "$W/$c-initramfs.list" | gzip -9 > "$W/$c-initramfs.cpio.gz"
     SZ=$(stat -c %s "$W/$c-initramfs.cpio.gz")

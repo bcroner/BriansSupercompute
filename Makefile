@@ -9,6 +9,8 @@
 #   make test           everything above
 #
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
+#   make unit-test-hbm  the same with the unit's HBM partition on the die (spec 5.3)
+#   make unit-linux-hbm SMP Linux on it with the partition on the die
 #   make worker-sat3    the worker's getfactors solver core against exhaustive search
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
 #   make die-lint       the die RTL, -Wall
@@ -135,7 +137,7 @@ CTRL_RTL := rtl/controller/pkg/riscv_mclass_pkg.sv \
        rtl/controller/frontend/tage_predictor.sv rtl/controller/frontend/fetch_10wide.sv rtl/controller/frontend/decode_10wide.sv \
        rtl/controller/backend/rename_10wide.sv rtl/controller/backend/issue_queue.sv rtl/controller/backend/phys_regfile.sv \
        rtl/controller/backend/exec_21pipe_engine.sv rtl/controller/backend/fpu.sv rtl/controller/backend/rob_640.sv \
-       rtl/controller/core/riscv_mclass_top.sv rtl/controller/mem/l1d_cache.sv rtl/controller/mem/tlb_sv39.sv \
+       rtl/controller/core/riscv_mclass_top.sv rtl/controller/mem/l1i_cache.sv rtl/controller/mem/l1d_cache.sv rtl/controller/mem/tlb_sv39.sv \
        rtl/controller/mem/pmp_check.sv rtl/controller/riscv_soc_tile.sv rtl/controller/uart16550.sv rtl/controller/plic.sv
 UNIT_RTL := $(CTRL_RTL) $(LANE_RTL) rtl/unit/unit.sv
 
@@ -157,6 +159,23 @@ $(USIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
 	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit.log; false)
 
 unit-sim: $(USIM)
+
+# The same unit with its HBM partition on the die (spec 5.3): the window at
+# 0x1_0000_0000 is not memory here but this unit's slice of the die's HBM,
+# reached over the die port, which tb/tb_unit.cpp stands in for.
+UHSIM := obj_unit_hbm$(UNIT_LANES)/Vunit
+$(UHSIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_unit_hbm$(UNIT_LANES) \
+	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) +define+UNIT_HBM_VIA_DIE $(CTRL_VFLAGS) \
+	  --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES) -DUNIT_HBM_MB=$(UNIT_HBM_MB) -DUNIT_HBM_VIA_DIE" \
+	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit_hbm.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit_hbm.log; false)
+
+# the same program as unit-test, so the lanes' jobs and results, the controllers'
+# loads, stores, atomics and LR/SC in the partition all go over the die port
+unit-test-hbm: $(UHSIM) build/unit_test$(UNIT_LANES).elf
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000 +extlat=11
 
 build/unit_test$(UNIT_LANES).elf: sw/unit/unit_test.S sw/unit/link.ld
 	@mkdir -p build
@@ -184,6 +203,13 @@ unit-linux: $(USIM) build/unit-linux/fw_payload.bin
 	  '+input=grep -c ^processor /proc/cpuinfo; free; head -c 1048576 /dev/zero > /tmp/big && wc -c /tmp/big && free && rm /tmp/big; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
 	  '+exit_on=UNIT-LINUX-42'
 
+# The same boot with the unit's HBM partition on the die: most of what Linux allocates,
+# page tables included, and all user code then come over the die port.
+unit-linux-hbm: $(UHSIM) build/unit-linux/fw_payload.bin
+	$(UHSIM) +bin=build/unit-linux/fw_payload.bin@0x80000000 +maxcycles=4000000000 +verbose '+input_after=# ' \
+	  '+input=head -c 1048576 /dev/zero > /tmp/big && wc -c /tmp/big && rm /tmp/big; lanerun 2 0 & lanerun 2 1 & wait; lanerun 2 1 0 && echo UNIT-LINUX-$$((40+2))\n' \
+	  '+exit_on=UNIT-LINUX-42'
+
 # The full unit (17 controllers, 16 lanes, 256 workers) booting SMP Linux: about a day or more of
 # simulation. Uses the prebuilt image (prebuilt/unit16-fw_payload.bin, from sw/unit/linux/build.sh 16),
 # so it needs only Verilator and a C++ compiler (macOS: brew install verilator). Console in
@@ -207,9 +233,8 @@ NVARS       ?= 14
 NCLAUSES    ?= 64
 PLANT       ?=
 LOW         ?=
-DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
-DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS) \
-           -GHOST_RAM_BYTES=33554432 -GDCTRL_RAM_BYTES=33554432
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv
+DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
 
 # Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
@@ -302,8 +327,8 @@ pcie-test: $(PSIM)
 # Linux on the host and die-controller clusters (spec 6.1, 7.5; docs/die.md):
 # both boot Linux 6.12 under OpenSBI from their own 32 MB, and their /init is
 # the same host and die-controller program as the bare-metal run, as a Linux
-# user program reaching the die through /dev/mem. die-linux-kernel builds the
-# kernel once (about 20 minutes); die-linux builds the rest and runs it.
+# user program on the die's drivers (sw/die/linux/driver). die-linux-kernel builds
+# the kernel once (about 5 minutes); die-linux builds the rest and runs it.
 DL := build/die-linux
 LINUX_CYCLES ?= 80000000
 die-linux-kernel:
@@ -316,6 +341,6 @@ die-linux:
 
 die-linux-run: $(DSIM) die-sw
 	sh sw/die/linux/build.sh $(HOST_HARTS) $(DCTRL_HARTS) $(DL)
-	$(DSIM) +maxcycles=$(LINUX_CYCLES) +tohost=0x81FFF000 +dir=$(DL) \
+	$(DSIM) +maxcycles=$(LINUX_CYCLES) +linux +dir=$(DL) \
 	  +host_bin=$(DL)/host-fw_payload.bin@0x80000000 +host_bin=$(DL)/host-initramfs.cpio.gz@0x81800000 \
 	  +dctrl_bin=$(DL)/dctrl-fw_payload.bin@0x80000000 +dctrl_bin=$(DL)/dctrl-initramfs.cpio.gz@0x81800000

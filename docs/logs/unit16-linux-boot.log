@@ -1,0 +1,180 @@
+
+OpenSBI v1.6
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : BriansSupercompute unit, 16 lanes
+Platform Features           : medeleg
+Platform HART Count         : 17
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : ---
+Platform Shutdown Device    : ---
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 528 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 272 KB
+Firmware Heap Offset        : 0x68000
+Firmware Heap Size          : 112 KB (total), 7 KB (reserved), 12 KB (used), 92 KB (free)
+Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
+Runtime SBI Version         : 2.0
+Standard SBI Extensions     : ipi,pmu,hsm,rfnc,time,base,legacy,dbcn
+Experimental SBI Extensions : sse,fwft
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*,1*,2*,3*,4*,5*,6*,7*,8*,9*,10*,11*,12*,13*,14*,15*,16*
+Domain0 Region00            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region01            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region02            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+Domain0 Region03            : 0x0000000080000000-0x00000000800fffff M: (R,W) S/U: ()
+Domain0 Region04            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+Domain0 Region05            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x00000000807f0000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.10
+Boot HART Base ISA          : rv64imafdc
+Boot HART ISA Extensions    : zicntr
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 0 (0x00000000)
+Boot HART Debug Triggers    : 0 triggers
+Boot HART MIDELEG           : 0x0000000000000222
+Boot HART MEDELEG           : 0x000000000000b109
+[    0.000000] Linux version 6.12.0 (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP Wed Dec 30 10:23:35 PST 2026
+[    0.000000] Machine model: BriansSupercompute unit, 16 lanes
+[    0.000000] SBI specification v2.0 detected
+[    0.000000] SBI implementation ID=0x1 Version=0x10006
+[    0.000000] SBI TIME extension detected
+[    0.000000] SBI IPI extension detected
+[    0.000000] SBI RFENCE extension detected
+[    0.000000] SBI DBCN extension detected
+[    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
+[    0.000000] printk: legacy bootconsole [sbi0] enabled
+[    0.000000] OF: reserved mem: 0x0000000080000000..0x00000000800fffff (1024 KiB) nomap non-reusable mmode_resv0@80000000
+[    0.000000] OF: reserved mem: 0x0000000103ff0000..0x0000000103ffffff (64 KiB) nomap non-reusable lane-jobs@103ff0000
+[    0.000000] Zone ranges:
+[    0.000000]   DMA32    [mem 0x0000000080000000-0x00000000ffffffff]
+[    0.000000]   Normal   [mem 0x0000000100000000-0x0000000103ffffff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000080000000-0x00000000800fffff]
+[    0.000000]   node   0: [mem 0x0000000080100000-0x00000000807fffff]
+[    0.000000]   node   0: [mem 0x0000000100000000-0x0000000103feffff]
+[    0.000000]   node   0: [mem 0x0000000103ff0000-0x0000000103ffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x0000000103ffffff]
+[    0.000000] On node 0, zone Normal: 30720 pages in unavailable ranges
+[    0.000000] On node 0, zone Normal: 16384 pages in unavailable ranges
+[    0.000000] SBI HSM extension detected
+[    0.000000] riscv: base ISA extensions acdfim
+[    0.000000] riscv: ELF capabilities acdfim
+[    0.000000] percpu: Embedded 12 pages/cpu s19360 r0 d29792 u49152
+[    0.000000] Kernel command line: console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce
+[    0.000000] Dentry cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 18432
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=17, Nodes=1
+[    0.000000] rcu: Hierarchical RCU implementation.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] riscv-intc: 64 local interrupts mapped
+[    0.000000] riscv: providing IPIs using SBI IPI extension
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
+[    0.000169] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+[    0.031000] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.038905] pid_max: default: 17408 minimum: 301
+[    0.051136] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.059236] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.386251] ASID allocator disabled (0 bits)
+[    0.419344] rcu: Hierarchical SRCU implementation.
+[    0.423699] rcu: 	Max phase no-delay instances is 1000.
+[    0.724821] smp: Bringing up secondary CPUs ...
+[    2.853673] smp: Brought up 1 node, 17 CPUs
+[    3.210415] Memory: 44708K/73728K available (1132K kernel code, 555K rwdata, 249K rodata, 762K init, 226K bss, 25516K reserved, 0K cma-reserved)
+[    3.259134] devtmpfs: initialized
+[    3.917745] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    3.922688] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+[    5.257167] clocksource: Switched to clocksource riscv_clocksource
+[    5.623751] workingset: timestamp_bits=62 max_order=14 bucket_order=0
+[    7.320110] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 17 handlers for 34 contexts.
+[    7.398852] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    7.515545] printk: legacy console [ttyS0] disabled
+[    7.566514] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[    7.574361] printk: legacy console [ttyS0] enabled
+[    7.574361] printk: legacy console [ttyS0] enabled
+[    7.580330] printk: legacy bootconsole [sbi0] disabled
+[    7.580330] printk: legacy bootconsole [sbi0] disabled
+[    8.599784] clk: Disabling unused clocks
+[   10.312835] Freeing unused kernel image (initmem) memory: 756K
+[   10.316132] Kernel memory protection not selected by kernel config.
+[   10.376394] Run /init as init process
+
+*** BriansSupercompute unit: SMP Linux on 17 controllers, 8 MB unit RAM + HBM ***
+    lanerun NL LANE...   runs a job on lanes and checks it (see /proc/device-tree)
+
+
+
+BusyBox v1.36.1 (2026-12-30 10:21:17 PST) built-in shell (ash)
+
+# grep -c ^processor /proc/cpuinfo; free; lanerun 16 0 & lanerun 16 1 & lanerun 
+16 2 & lanerun 16 3 & lanerun 16 4 & lanerun 16 5 & lanerun 16 6 & lanerun 16 7 
+& lanerun 16 8 & lanerun 16 9 & lanerun 16 10 & lanerun 16 11 & lanerun 16 12 & 
+lanerun 16 13 & lanerun 16 14 & lanerun 16 15 & wait; lanerun 16 15 14 13 12 11 
+10 9 8 7 6 5 4 3 2 1 0 && echo UNIT-LINUX-$((40+2))
+17
+              total        used        free      shared  buff/cache   available
+Mem:          48968        5612       42348        1008        1008       40884
+Swap:             0           0           0
+lanerun: lane 0: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 1: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 2: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 3: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 4: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 5: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 6: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 7: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 8: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 9: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 10: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 11: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 12: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 13: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 14: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 15: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 15: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 14: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 13: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 12: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 11: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 10: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 9: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 8: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 7: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 6: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 5: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 4: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 3: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 2: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 1: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 0: 16 workers ran the job, all results correct (1 polls)
+UNIT-LINUX-42unit16-fw_payload.bin        PASS  cycles  324705568  controller instructions 3508414451  worker instructions     930816  lane write-back words      512

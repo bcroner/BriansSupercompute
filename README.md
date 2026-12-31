@@ -7,8 +7,9 @@ lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
 3SAT run from the host through the die controllers to the workers
 ([`docs/die.md`](docs/die.md)), the workers running the getfactors solver core
 itself ([`docs/worker-sat3.md`](docs/worker-sat3.md)), every unit on its own
-clock, hardware-enforced HBM partitions, the link to BriansArch, and Linux on
-the host and die controllers driving the run from user space. Every size, area and power figure here is still
+clock, hardware-enforced HBM partitions carried by the mega-lane caches, the
+link to BriansArch, and Linux on the host and die controllers driving the run
+from user space through the die's own drivers. Every size, area and power figure here is still
 an estimate from structure, not from synthesis, and should be treated as good to
 about +-50% (logic) or +-20% (SRAM).
 
@@ -151,7 +152,8 @@ All 17 controllers are the same small core:
   hardware page-table walker, 16 PMP entries. This is the profile standard
   riscv64 Linux needs.
 * In-order, single or dual issue (to be decided), double-precision FMA unit.
-* Private 8 KB L1I and 8 KB L1D each (my proposal; not yet decided).
+* Private 8 KB L1I and 8 KB L1D each. Built that way: the L1I is BriansChip's,
+  kept coherent by the same store broadcast as the L1Ds.
 * **Lane controller k** (k = 0..15) owns lane k: it loads code and data,
   starts and stops workers (per-worker reset and run bits, reset vector), takes
   worker interrupts, pins lines and issues lane-wide cache operations.
@@ -196,7 +198,16 @@ mega-lane caches serve (the instance, clause tables, results). Unit Linux sees
 its partition as a second, slower memory node (page cache, larger user data,
 worker datasets). (An earlier draft had 256 MB partitions, which would have
 taken all 64 GB and left nothing shared; 128 MB is the largest power of two
-that leaves half for sharing.) As built: [`docs/die.md`](docs/die.md).
+that leaves half for sharing.)
+
+As built ([`docs/die.md`](docs/die.md)): the unit's window at `0x1_0000_0000` is
+its own slice of the die's HBM, reached over the die port through its row's
+mega-lane cache, and the die refuses it every other unit's slice. The mega-lane
+caches the data; the controllers' instruction caches hold its code, and page
+tables may live there. The host and die controllers see each partition at its
+place in the HBM map, through the owner's mega-lane cache, so nobody has to
+flush anything to share it. `make unit-test-hbm` runs the bare-metal unit test
+with the partition on the die.
 
 The 4 MB on-die option was considered and not chosen.
 
@@ -278,6 +289,7 @@ same 16 + 1 pattern used for lanes and units, one level up:
 | address | what |
 |---|---|
 | `0x0200_0000` | CLINT |
+| `0x0C00_0000` | PLIC (UART, unit events, PCIe link) |
 | `0x1000_0000` | UART (16550-compatible) |
 | `0x2000_0000` | PCIe root-complex registers (host cluster) |
 | `0x8000_0000` | the cluster's own RAM |
@@ -377,12 +389,15 @@ console and network. A PCIe driver talks to the BriansArch package.
 
 As built ([`docs/die.md`](docs/die.md), `make die-linux`): the host and the die
 controllers each boot Linux 6.12 under OpenSBI from their own RAM, and the
-host's and die controllers' programs run as their `/init`, reaching units, HBM,
-partitions and the PCIe registers through `/dev/mem`: the host loads the units,
-sets their clocks and runs the whole getfactors job; the die controllers run a
-process per mega-lane, each on a CPU of its own. The kernel is the unit's
-slimmed one, not a distribution, and the `unit` and PCIe drivers are not
-written yet: user space does their work.
+host's and die controllers' programs run as their `/init`. Two drivers
+([`sw/die/linux/driver`](sw/die/linux/driver)), interrupt driven through the
+cluster's PLIC, do what this section asks: `/dev/bsc` loads, clocks, starts,
+stops and watches the units and carries their consoles both ways;
+`/dev/bscpcie` trains the link to BriansArch and runs its mailbox, memory window
+and DMA. The host loads the units, sets their clocks and runs the whole
+getfactors job through them; the die controllers run a process per mega-lane,
+each on a CPU of its own. Not done: the units' network (virtio-net), and a full
+distribution - the kernel is the unit's slimmed one.
 
 ## 8. Estimates
 
@@ -413,8 +428,11 @@ activity.
 ## 9. Board
 
 * Two packages, each with its own voltage regulators and 4 HBM3 stacks.
-* PCIe Gen6 x16 between them. BriansChip needs a PCIe endpoint added; today
-  it has none.
+* PCIe Gen6 x16 between them. This side is built
+  ([`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv), `make pcie-test`): the root
+  complex's registers, a DMA engine on the mesh edge, and a Linux driver. The far
+  end is a model: BriansChip still needs a PCIe endpoint added. In silicon the
+  controller and PHY are vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -441,12 +459,14 @@ activity.
    operations; an end-to-end test. **Done**: [`docs/lane.md`](docs/lane.md);
    `make test`.
 4. One unit: 17 controllers booting SMP Linux from unit RAM, driving 16
-   lanes. **Done**: [`docs/unit.md`](docs/unit.md). SMP Linux boots with its
-   kernel in the 8 MB unit RAM and the HBM partition as memory, and runs jobs
-   on lanes from user space (both lanes at once), every controller instruction
-   checked against the model, at 3 controllers and 2 lanes; bare-metal tests
-   (jobs in RAM and in HBM) pass at 2, 4 and 16 lanes (the full unit: 17
-   controllers, 256 workers), and the full unit is lint clean.
+   lanes. **Done**: [`docs/unit.md`](docs/unit.md). At full size (17
+   controllers, 16 lanes, 256 workers) SMP Linux boots with its kernel in the
+   8 MB unit RAM and the HBM partition as memory, and 16 processes drive all
+   16 lanes at once from user space, every result correct and every one of
+   3.5 billion controller instructions checked against the model. Also tested
+   at 3 controllers / 2 lanes (Linux) and 2, 4 and 16 lanes (bare metal). Those
+   Linux runs predate the controllers' instruction caches; see docs/unit.md for
+   what has been rerun since.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter. **Done**: [`docs/die.md`](docs/die.md). Write-back, line-interleaved
    mega-lane caches over 4 HBM stacks, the host and die-controller clusters on the
@@ -466,17 +486,19 @@ activity.
    as every unit's `mtime`, a handshake at each unit's mesh boundary; every unit
    starts gated and the host starts the ones it uses. `make cdc-test` tests the
    crossing alone, `make die-gals` runs the job with every second unit at half
-   the clock. HBM partitions (5.3): the upper 32 GB, 128 MB per unit, refused
-   to every other unit by the die, visible to the host at their place in HBM.
+   the clock. HBM partitions (5.3): the upper 32 GB, 128 MB per unit, over the
+   mega-lanes, refused to every other unit by the die, visible to the host at
+   their place in HBM (`make unit-test-hbm`, and every die run).
    The link to BriansArch (9): the root complex's registers, a DMA engine on the
    mesh edge and a model of the endpoint (`make pcie-test`; the host checks it
    in every die run). Linux on the host and die controllers (7.5,
-   `make die-linux`): both boot and run the job from user space.
+   `make die-linux`): both boot and run the job from user space, through the die's
+   drivers and interrupts.
 
-Next: an instruction cache on the controllers, so the units' HBM partitions can
-be carried over the mega-lane (docs/die.md); the host's `unit` and PCIe kernel
-drivers, with a PLIC on the clusters; a PCIe endpoint on BriansArch; synthesis
-for real area, power and timing figures.
+Next: synthesis, for real area, power and timing figures in place of section
+8's estimates; a PCIe endpoint on BriansArch, in BriansChip's repo; the units'
+own Linux images loaded by the host, with their network bridged; a full
+distribution on the host.
 
 ## Sources
 

@@ -6,8 +6,9 @@
 //   * Line l lives in stack l[1:0] (address bits 8:7), so consecutive lines
 //     spread over the 4 stacks. Each stack serves one transfer at a time,
 //     round robin over the ports that want it, LAT cycles each.
-//   * The die's HBM space is 64 GB; simulation backs the low SIM_MB of it.
-//     A transfer above that reads zeros, writes nothing and counts in oob_o.
+//   * The die's HBM space is 64 GB; simulation backs the low SIM_MB of it and
+//     PSIM_MB from PART_BASE up (the units' partitions). A transfer anywhere
+//     else reads zeros, writes nothing and counts in oob_o.
 //
 // Timing is a latency model (no banks, refresh or row buffers). Bandwidth is
 // one line per stack per LAT cycles, which is far below the real 3.3 TB/s;
@@ -16,7 +17,9 @@
 module hbm3 #(
     parameter int unsigned NPORT  = 2,
     parameter int unsigned LAT    = 24,
-    parameter int unsigned SIM_MB = 16
+    parameter int unsigned SIM_MB = 16,
+    parameter logic [35:0] PART_BASE = 36'h8_0000_0000,
+    parameter int unsigned PSIM_MB   = 1
 )(
     input  logic                 clk,
     input  logic                 rst_n,
@@ -35,8 +38,9 @@ module hbm3 #(
     output logic [63:0]          writes_o,
     output logic [63:0]          oob_o
 );
-    localparam int unsigned WORDS = SIM_MB << 17;      // 64-bit words
-    localparam int unsigned LINES = WORDS / 16;
+    localparam int unsigned SLINES = SIM_MB << 13;     // 128-byte lines backed at the bottom
+    localparam int unsigned PLINES = PSIM_MB << 13;    // ... and from PART_BASE
+    localparam int unsigned LINES  = SLINES + PLINES;
     localparam int unsigned LB    = $clog2(LINES);
     localparam int unsigned PB    = (NPORT > 1) ? $clog2(NPORT) : 1;
     localparam int unsigned CB    = $clog2(LAT + 1);
@@ -47,7 +51,10 @@ module hbm3 #(
 `endif
 
     function automatic logic in_sim(input logic [35:0] a);
-        return a < 36'(WORDS) * 36'd8;
+        return (a >> 7) < 36'(SLINES) || (a >= PART_BASE && ((a - PART_BASE) >> 7) < 36'(PLINES));
+    endfunction
+    function automatic logic [LB-1:0] lidx(input logic [35:0] a);
+        return (a >= PART_BASE) ? LB'(36'(SLINES) + ((a - PART_BASE) >> 7)) : LB'(a >> 7);
     endfunction
 
     logic [3:0]    busy;
@@ -103,7 +110,7 @@ module hbm3 #(
                         writes_o <= writes_o + 64'd1;
                     end else begin
                         reads_o <= reads_o + 64'd1;
-                        rdata_o[port[s]] <= in_sim(a) ? mem[LB'(a >> 7)] : '0;
+                        rdata_o[port[s]] <= in_sim(a) ? mem[lidx(a)] : '0;
                     end
                 end
             end
@@ -119,17 +126,17 @@ module hbm3 #(
             logic [35:0]   a;
             logic [1023:0] d;
             a = {addr_i[port[s]][35:7], 7'd0};
-            d = mem[LB'(a >> 7)];
+            d = mem[lidx(a)];
             for (int b = 0; b < 128; b++)
                 if (wmask_i[port[s]][b]) d[8*b +: 8] = wdata_i[port[s]][8*b +: 8];
             wr_en[s] = busy[s] && cnt[s] == '0 && we_i[port[s]] && in_sim(a);
-            wr_ln[s] = LB'(a >> 7);
+            wr_ln[s] = lidx(a);
             wr_d[s]  = d;
         end
     end
     always_ff @(posedge clk) begin
         if (load_en_i && in_sim(load_addr_i))
-            mem[LB'(load_addr_i >> 7)][64 * load_addr_i[6:3] +: 64] <= load_data_i;
+            mem[lidx(load_addr_i)][64 * load_addr_i[6:3] +: 64] <= load_data_i;
         if (wr_en[0]) mem[wr_ln[0]] <= wr_d[0];
         if (wr_en[1]) mem[wr_ln[1]] <= wr_d[1];
         if (wr_en[2]) mem[wr_ln[2]] <= wr_d[2];

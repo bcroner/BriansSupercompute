@@ -4,12 +4,12 @@ host cluster or the die controllers.
 
     gen_dts.py NAME HARTS RAM_MB INITRD_START INITRD_END > cluster.dts
 
-The cluster has NH BriansRISCV harts, its own RAM at 0x8000_0000, a CLINT and a
-16550 UART; it has no PLIC, so the UART is polled. The die's windows (HBM,
-unit control windows, die information, the PCIe registers) are not memory:
-user space reaches them through /dev/mem (sw/die/linux/dl.h). The initramfs is
-loaded by the testbench at INITRD_START, beside the kernel. The top page of
-RAM is reserved for the tohost word that ends the run (dl_finish).
+The cluster has NH BriansRISCV harts, its own RAM at 0x8000_0000, a CLINT, a
+PLIC, a 16550 UART and a finisher (power off). The die's windows (HBM, unit
+control windows, die information) and, on the host, the PCIe root complex
+belong to the drivers of driver/bsc_die.c. The die controllers watch their
+units by polling, so their node has no interrupt. The initramfs is loaded by
+the testbench at INITRD_START, beside the kernel.
 
 threads-max and swiotlb as for the unit (sw/unit/linux/gen_dts.py).
 """
@@ -18,8 +18,7 @@ import sys
 name, nh, ram_mb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 i0, i1 = int(sys.argv[4], 0), int(sys.argv[5], 0)
 ram = ram_mb << 20
-tohost = 0x80000000 + ram - 0x1000
-cpus, clint = [], []
+cpus, clint, plic = [], [], []
 for h in range(nh):
     cpus.append(f"""        cpu{h}: cpu@{h} {{
             device_type = "cpu";
@@ -37,6 +36,16 @@ for h in range(nh):
             }};
         }};""")
     clint.append(f"&cpu{h}_intc 3 &cpu{h}_intc 7")
+    plic.append(f"&cpu{h}_intc 11 &cpu{h}_intc 9")
+irq = """
+            interrupts = <2>;""" if name == "host" else ""
+pcie = """
+        pcie@20000000 {
+            compatible = "bcroner,supercompute-pcie";
+            reg = <0x0 0x20000000 0x0 0x1000>;
+            interrupts = <3>;
+        };
+""" if name == "host" else ""
 nl = "\n"
 print(f"""/dts-v1/;
 
@@ -65,20 +74,11 @@ print(f"""/dts-v1/;
         reg = <0x0 0x80000000 0x0 0x{ram:08x}>;
     }};
 
-    reserved-memory {{
-        #address-cells = <2>;
-        #size-cells = <2>;
-        ranges;
-        tohost@{tohost:x} {{
-            reg = <0x0 0x{tohost:08x} 0x0 0x1000>;
-            no-map;
-        }};
-    }};
-
     soc {{
         #address-cells = <2>;
         #size-cells = <2>;
         compatible = "simple-bus";
+        interrupt-parent = <&plic>;
         ranges;
 
         clint@2000000 {{
@@ -94,6 +94,28 @@ print(f"""/dts-v1/;
             current-speed = <115200>;
             reg-shift = <0>;
             reg-io-width = <1>;
+            interrupts = <1>;
         }};
-    }};
+
+        plic: interrupt-controller@c000000 {{
+            compatible = "sifive,plic-1.0.0", "riscv,plic0";
+            reg = <0x0 0x0c000000 0x0 0x4000000>;
+            #address-cells = <0>;
+            #interrupt-cells = <1>;
+            interrupt-controller;
+            riscv,ndev = <31>;
+            interrupts-extended = <{' '.join(plic)}>;
+        }};
+
+        finisher@100000 {{
+            compatible = "sifive,test0";
+            reg = <0x0 0x00100000 0x0 0x1000>;
+        }};
+
+        units@4000000000 {{
+            compatible = "bcroner,supercompute-units";
+            reg = <0x40 0x0 0x10 0x0>, <0x100 0x0 0x100 0x0>, <0x200 0x0 0x0 0x1000>, <0x300 0x0 0x0 0x1000>;
+            reg-names = "hbm", "units", "broadcast", "info";{irq}
+        }};
+{pcie}    }};
 }};""")

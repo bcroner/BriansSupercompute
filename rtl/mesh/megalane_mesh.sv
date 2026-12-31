@@ -36,7 +36,9 @@ module megalane_mesh #(
     parameter int unsigned HOP_LAT     = 1,
     parameter int unsigned SLICE_LAT   = 2,
     parameter int unsigned HBM_LAT     = 24,
-    parameter int unsigned HBM_SIM_MB  = 16
+    parameter int unsigned HBM_SIM_MB  = 16,
+    parameter logic [35:0] HBM_PART_BASE = 36'h8_0000_0000,   // simulation backs PSIM_MB from here too
+    parameter int unsigned HBM_PSIM_MB = 1
 )(
     input  logic                    clk,
     input  logic                    rst_n,
@@ -97,7 +99,7 @@ module megalane_mesh #(
     logic [127:0]     h_wmask [NPORT];
     logic [1023:0]    h_rdata [NPORT];
 
-    hbm3 #(.NPORT(NPORT), .LAT(HBM_LAT), .SIM_MB(HBM_SIM_MB)) u_hbm (
+    hbm3 #(.NPORT(NPORT), .LAT(HBM_LAT), .SIM_MB(HBM_SIM_MB), .PART_BASE(HBM_PART_BASE), .PSIM_MB(HBM_PSIM_MB)) u_hbm (
         .clk(clk), .rst_n(rst_n),
         .req_i(h_req), .we_i(h_we), .addr_i(h_addr), .wdata_i(h_wdata), .wmask_i(h_wmask),
         .ready_o(h_ready), .rdata_o(h_rdata),

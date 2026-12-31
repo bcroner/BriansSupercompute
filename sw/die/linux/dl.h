@@ -1,11 +1,11 @@
 // The die programs (sw/die/host.c, sw/die/dctrl.c) as Linux user programs on
 // the host and die-controller clusters (spec 6.1, 7.5): the same source as the
-// bare-metal builds, with the die's windows reached through /dev/mem.
+// bare-metal builds, on the die's drivers (driver/bsc_die.c).
 //
 // Freestanding: raw system calls, no libc, so each program is the whole of its
 // cluster's initramfs (/init). Every physical page the program touches (HBM,
-// unit control windows, die information, the PCIe registers, the tohost word)
-// is mapped from /dev/mem with O_SYNC the first time it is used. The windows
+// unit control windows, die information) is mapped from /dev/bsc, uncached,
+// the first time it is used. The windows
 // are outside the clusters' RAM, so the controllers treat them as devices
 // (uncached, one doubleword at a time), and a fence orders each access, as the
 // out-of-order controllers need between a device write and a read that
@@ -14,7 +14,8 @@
 
 typedef unsigned long u64;
 
-enum { SYS_ioctl = 29, SYS_openat = 56, SYS_close = 57, SYS_write = 64, SYS_exit = 93, SYS_nanosleep = 101,
+enum { SYS_ioctl = 29, SYS_openat = 56, SYS_close = 57, SYS_read = 63, SYS_write = 64,
+       SYS_pread64 = 67, SYS_pwrite64 = 68, SYS_mount = 40, SYS_reboot = 142, SYS_exit = 93, SYS_nanosleep = 101,
        SYS_sched_setaffinity = 122, SYS_getpid = 172, SYS_clone = 220, SYS_mmap = 222,
        SYS_wait4 = 260, SYS_ppoll = 73 };
 
@@ -47,17 +48,31 @@ static inline void dl_die(const char* s) {
     dl_sys(SYS_exit, 1, 0, 0, 0, 0, 0);
 }
 
+// /dev/bsc, the driver of driver/bsc_die.c; /dev is mounted on first use
+static inline long dl_open_bsc(void) {
+    if (dl_fd < 0) {
+        dl_sys(SYS_mount, (long)"dev", (long)"/dev", (long)"devtmpfs", 0, 0, 0);
+        dl_fd = dl_sys(SYS_openat, -100, (long)"/dev/bsc", 02 /* O_RDWR */, 0, 0, 0);
+        if (dl_fd < 0) dl_die("cannot open /dev/bsc\n");
+    }
+    return dl_fd;
+}
+static inline long dl_ioctl(long fd, unsigned long cmd, void* arg) { return dl_sys(SYS_ioctl, fd, (long)cmd, (long)arg, 0, 0, 0); }
+
+static inline void dl_die_code(u64 code) {
+    const char* m = "failed with code ";
+    while (*m) dl_putc(*m++);
+    dl_putc((char)('0' + code % 10));
+    dl_putc('\n');
+}
+
 static inline volatile u64* dl_map(u64 pa) {
     u64 pg = pa & ~0xFFFUL;
     for (int i = 0; i < dl_np; i++)
         if (dl_pa[i] == pg) return (volatile u64*)(dl_va[i] + (pa & 0xFFF));
-    if (dl_fd < 0) {
-        dl_fd = dl_sys(SYS_openat, -100, (long)"/dev/mem", 02 | 04010000 /* O_RDWR | O_SYNC */, 0, 0, 0);
-        if (dl_fd < 0) dl_die("cannot open /dev/mem\n");
-    }
     if (dl_np == DL_PAGES) dl_die("out of page slots\n");
-    long va = dl_sys(SYS_mmap, 0, 0x1000, 3 /* RW */, 1 /* MAP_SHARED */, dl_fd, (long)pg);
-    if (va < 0 && va > -4096) dl_die("cannot map a page of /dev/mem\n");
+    long va = dl_sys(SYS_mmap, 0, 0x1000, 3 /* RW */, 1 /* MAP_SHARED */, dl_open_bsc(), (long)pg);
+    if (va < 0 && va > -4096) dl_die("cannot map a page of /dev/bsc\n");
     dl_pa[dl_np] = pg;
     dl_va[dl_np] = (u64)va;
     dl_np++;
@@ -78,19 +93,13 @@ static inline void dl_wr(u64 a, u64 v) {
     asm volatile("fence iorw, iorw" ::: "memory");
 }
 
-// The end of the run for the testbench: the cluster's tohost word, a page of
-// its RAM the device tree reserves (sw/die/linux/gen_dts.py), the same
-// convention as the bare-metal programs' tohost.
-#ifndef DL_TOHOST
-#define DL_TOHOST 0x81FFF000UL
-#endif
+// The end of the run: power the cluster off (OpenSBI writes its finisher). The
+// testbench wants the host's PASS line as well, printed only on success.
 static inline void dl_finish(u64 code) {
+    if (code) dl_die_code(code);
     dl_flush();
-    // The console is a polled 16550 (no PLIC on the cluster), so what was
-    // written may still sit in the tty layer: wait until it has gone out
-    // (tcdrain) before the run ends.
-    dl_sys(SYS_ioctl, 1, 0x5409 /* TCSBRK */, 1, 0, 0, 0);
-    dl_wr(DL_TOHOST, (code << 1) | 1);
+    dl_sys(SYS_ioctl, 1, 0x5409 /* TCSBRK: wait for the console */, 1, 0, 0, 0);
+    dl_sys(SYS_reboot, 0xfee1dead, 672274793, 0x4321fedc /* power off */, 0, 0, 0);
     for (;;) { long ts[2] = {1000, 0}; dl_sys(SYS_nanosleep, (long)ts, 0, 0, 0, 0, 0); }
 }
 

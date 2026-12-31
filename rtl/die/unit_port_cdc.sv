@@ -11,6 +11,11 @@
 // handshake. A deeper FIFO would be the way to pipeline several outstanding
 // transactions, which this port does not do.
 //
+// A unit can be put back in reset with an access under way (the die controllers
+// do it to every unit still searching once a witness is in, spec 7.4). The mesh
+// cannot take a request back, so the die side keeps its own copy of the payload
+// and finishes the access as it was asked, then drops the answer.
+//
 // Cost: about four unit clocks plus four die clocks per access on top of the
 // mesh and HBM latency.
 module unit_port_cdc (
@@ -88,7 +93,10 @@ module unit_port_cdc (
 
     // ---------------- die side ----------------
     logic req_s1, req_s2;
-    logic        pending;
+    logic        pending, dropped;      // the access is out; the unit let go of it before the answer
+    logic        dwe_q;
+    logic [63:0] daddr_q, dwdata_q;
+    logic [7:0]  dwmask_q;
     logic [63:0] rdata_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -96,15 +104,25 @@ module unit_port_cdc (
             req_s1  <= 1'b0;
             req_s2  <= 1'b0;
             pending <= 1'b0;
+            dropped <= 1'b0;
             done    <= 1'b0;
             rdata_q <= '0;
+            dwe_q <= 1'b0; daddr_q <= '0; dwdata_q <= '0; dwmask_q <= '0;
         end else begin
             req_s1 <= ureq;
             req_s2 <= req_s1;
-            if (!pending && !done && req_s2) pending <= 1'b1;
+            if (!pending && !done && req_s2) begin
+                pending  <= 1'b1;
+                dropped  <= 1'b0;
+                dwe_q    <= we_q;
+                daddr_q  <= addr_q;
+                dwdata_q <= wdata_q;
+                dwmask_q <= wmask_q;
+            end
+            if (pending && !req_s2) dropped <= 1'b1;
             if (pending && d_ready_i) begin
                 pending <= 1'b0;
-                done    <= 1'b1;
+                done    <= !dropped && req_s2;
                 rdata_q <= d_rdata_i;
             end
             if (done && !req_s2)             done <= 1'b0;
@@ -112,9 +130,9 @@ module unit_port_cdc (
     end
 
     assign d_req_o   = pending;
-    assign d_we_o    = we_q;
-    assign d_addr_o  = addr_q;
-    assign d_wdata_o = wdata_q;
-    assign d_wmask_o = wmask_q;
+    assign d_we_o    = dwe_q;
+    assign d_addr_o  = daddr_q;
+    assign d_wdata_o = dwdata_q;
+    assign d_wmask_o = dwmask_q;
 
 endmodule : unit_port_cdc
