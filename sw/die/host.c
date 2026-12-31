@@ -80,15 +80,22 @@ int main(u64 hart) {
     puts_("host: unit programs loaded (broadcast)\n");
 
     // 4. go
-    for (u64 u = 0; u < units; u++) wr(HBM_WIN + J_RESULTS + 8 * u, 0x5a5a5a5aUL);
+    for (u64 u = 0; u < units; u++) {
+        wr(HBM_WIN + J_RESULTS + 8 * u, 0x5a5a5a5aUL);
+        wr(HBM_WIN + J_STOPPED + 8 * u, 0);
+    }
     wr(HBM_WIN + J_DONE, 0);
     wr(HBM_WIN + J_GO, 1);
 
     // 5. results
     while (rd(HBM_WIN + J_DONE) != 1) ;
     u64 w = rd(HBM_WIN + J_WITNESS), nsat = rd(HBM_WIN + J_UNITS_SAT);
-    u64 bad = 0, reported_sat = 0;
+    u64 bad = 0, reported_sat = 0, stopped = 0;
     for (u64 u = 0; u < units; u++) {
+        if (rd(HBM_WIN + J_STOPPED + 8 * u)) {           // held in reset once the witness was in
+            stopped++;
+            continue;
+        }
         u64 r = rd(HBM_WIN + J_RESULTS + 8 * u);        // written back by unit u through its mega-lane cache
         if (r == 0x5a5a5a5aUL) bad++;                    // never arrived in HBM
         else if (r >> 63) { reported_sat++; if (!satisfies(&h, cl, r & ~(1UL << 63))) bad++; }
@@ -98,7 +105,25 @@ int main(u64 hart) {
             bad++;
         }
     }
-    puts_("host: "); putdec(reported_sat); puts_(" of "); putdec(units); puts_(" units found a satisfying assignment\n");
+    puts_("host: "); putdec(reported_sat); puts_(" of "); putdec(units); puts_(" units found a satisfying assignment");
+    if (stopped) { puts_(", "); putdec(stopped); puts_(" held in reset once the witness was in"); }
+    putc_('\n');
+
+    // what the stop flag did inside the units that ran (spec 7.4)
+    u64 flagged = 0, gave_up = 0;
+    for (u64 u = 0; u < units; u++) {
+        if (rd(HBM_WIN + J_STOPPED + 8 * u)) continue;
+        if (rd(HBM_WIN + J_DIAG + 16 * u)) flagged++;
+        gave_up += rd(HBM_WIN + J_DIAG + 16 * u + 8);
+    }
+    puts_("host: stop flags raised "); putdec(flagged); puts_(", workers that gave their partition up ");
+    putdec(gave_up); putc_('\n');
+    for (u64 u = 0; u < units; u++) {
+        u64 at = rd(HBM_WIN + J_DIAG + 16 * u);
+        if (rd(HBM_WIN + J_STOPPED + 8 * u) || !at) continue;
+        puts_("host:   unit "); putdec(u); puts_(": stop flag at its cycle "); putdec(at);
+        puts_(", "); putdec(rd(HBM_WIN + J_DIAG + 16 * u + 8)); puts_(" of its workers gave up\n");
+    }
     if (!(w >> 63)) { puts_("host: no witness\n"); finish(3); }
     u64 z = w & ~(1UL << 63);
     int ok = satisfies(&h, cl, z);

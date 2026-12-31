@@ -5,7 +5,8 @@ A 65,536-worker RISC-V die built to run the [getfactors](https://github.com/bcro
 Status: **RTL in simulation, all five build-plan steps done** (section 11): worker,
 lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
 3SAT run from the host through the die controllers to the workers
-([`docs/die.md`](docs/die.md)). Every size, area and power figure here is still
+([`docs/die.md`](docs/die.md)), the workers running the getfactors solver core
+itself ([`docs/worker-sat3.md`](docs/worker-sat3.md)). Every size, area and power figure here is still
 an estimate from structure, not from synthesis, and should be treated as good to
 about +-50% (logic) or +-20% (SRAM).
 
@@ -348,11 +349,18 @@ solver uses no floating point). Die controllers split the search space across
 mega-lanes, unit controllers split it across lanes, and the first worker to
 find a satisfying assignment reports it upward and the rest are stopped.
 
-As built ([`docs/die.md`](docs/die.md)): the host puts the instance in HBM and
-loads every unit, die controllers hand partitions to the units of their
-mega-lanes, and each worker sweeps its partition of Z. The worker is still a
-brute-force sweep of its partition, not a port of the getfactors solver core,
-and other units are not yet stopped early.
+As built ([`docs/die.md`](docs/die.md),
+[`docs/worker-sat3.md`](docs/worker-sat3.md)): the host puts the instance in HBM
+and loads every unit, die controllers hand partitions to the units of their
+mega-lanes, and each worker runs getfactors' own method over its partition -
+descending the bits of Z, forming the implied 2SAT instance at each step and
+skipping the whole subtree when that instance is unsatisfiable - in 1,156 bytes
+of code and 512 bytes of state, inside the 2 KB the worker has of its lane's
+cache. Above 32 variables, where the 2n literals no longer fit one 64-bit mask
+per literal, it sweeps its partition instead. When a worker finds a witness its
+unit raises a stop flag and its other workers give their partitions up; the die
+controllers then hold every unit still running in reset. `make worker-sat3`
+checks the solver against exhaustive search, partition by partition.
 
 ### 7.5 Host Linux
 
@@ -433,9 +441,13 @@ activity.
    against a golden memory. `make die-full`: the full 256-unit die (69,909 cores)
    verilates clean with `-Wall`.
 
-Next: a freestanding port of the getfactors solver core for the workers (7.4),
-Linux on the host and die controllers, the unit's private HBM partition over the
-mega-lane, per-unit clocks, and the PCIe link to BriansArch.
+   The workers run the getfactors solver core (7.4,
+   [`docs/worker-sat3.md`](docs/worker-sat3.md)), checked against exhaustive
+   search by `make worker-sat3`, and a witness stops the workers and units still
+   searching.
+
+Next: Linux on the host and die controllers, the unit's private HBM partition
+over the mega-lane, per-unit clocks, and the PCIe link to BriansArch.
 
 ## Sources
 

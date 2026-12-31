@@ -100,37 +100,49 @@ is software on the die.
    HBM.
 2. **Die controllers**: hart 0 waits for `GO` and starts the others; hart `k + 1`
    runs mega-lane `k`: each of its units gets its first global worker index in
-   its mailbox and is released from reset. It waits for each unit to finish and
-   takes its result from the mailbox. Hart 0 gathers the mega-lanes and writes
-   the witness and `DONE` to HBM.
+   its mailbox and is released from reset. It then collects whichever of them
+   finishes next and takes its result from the mailbox. As soon as any mega-lane
+   has a witness, every unit of the die still running is held in reset (`RUN` 0)
+   and recorded in `J_STOPPED`: its partitions cannot matter any more. Hart 0
+   gathers the mega-lanes and writes the witness and `DONE` to HBM.
 3. **Each unit**: its controller reads the instance from HBM through the
    mega-lane cache into the worker arena and runs all its lanes; every worker
-   sweeps its partition of Z. Meanwhile its lane controllers read the instance
+   runs the getfactors solver core over its partition of Z
+   ([docs/worker-sat3.md](worker-sat3.md)). Each worker cleans its result line
+   out to unit RAM before ringing its doorbell, so the unit controller sees a
+   witness while the others are still searching: it then raises the unit's stop
+   flag, and a worker that sees it gives its partition up (spec 7.4). Meanwhile its lane controllers read the instance
    from HBM too and leave checksums, so all its controllers contend for the die
    port while the lanes run; the unit controller checks them against its copy
    (and fails the unit on a mismatch). It writes its result to its slot in HBM,
    flushes that line out of the mega-lane cache, posts it in `MBOX_OUT` and
    writes its finisher.
 4. **Host** waits for `DONE`, checks the witness against every clause itself,
-   checks every unit's slot in HBM (so the flushes arrived) and exit code, and
-   ends the run through `tohost`. The testbench checks the witness against the
-   instance again.
+   checks the slot in HBM (so the flushes arrived) and exit code of every unit
+   that was not stopped early, reports what the stop flags did, and ends the run
+   through `tohost`. The testbench checks the witness against the instance again.
 
 Result (4 units, 2 mega-lanes, 128 workers, 14 variables, 64 clauses with a
-planted witness in the last unit's partition; 14 assignments satisfy it):
+planted witness in the last unit's partition):
 
 ```
 host: die of 4 units (2 mega-lanes of 2), 128 workers, 3 die controllers
 host: instance in HBM: 14 variables, 64 clauses, 2^7 partitions
 host: unit programs loaded (broadcast)
-host: 2 of 4 units found a satisfying assignment
+host: 1 of 4 units found a satisfying assignment, 1 held in reset once the witness was in
+host: stop flags raised 1, workers that gave their partition up 1
+host:   unit 3: stop flag at its cycle 293050, 1 of its workers gave up
 host: witness=0x0000000000003e91 satisfies all clauses
 host: DIE-GETFACTORS PASS
-tb: 4 units, 313420 cycles (units ran 12859-300455); mega-lane hits 814 misses 14 write-backs 4; HBM reads 8091 writes 81
+tb: 4 units, 361889 cycles (units ran 18698-361889); mega-lane hits 817 misses 16 write-backs 6; HBM reads 9426 writes 88
+tb: 1 of 4 units held in reset once the witness was in (host reported 1)
 tb: PASS
 ```
 
-(about 10 minutes to build and run on 2 cores). The checks were confirmed to
+(about 10 minutes to build and run on 2 cores; the solver core costs about a
+quarter more cycles than the sweep it replaced at this partition size, and far
+less above a few thousand assignments per partition, see
+[docs/worker-sat3.md](worker-sat3.md)). The checks were confirmed to
 fail when broken: with lane controllers checksumming one word too few, every
 unit reports code 1 and the host fails the run.
 
@@ -166,6 +178,10 @@ units.
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
 * Per-unit clocks (spec 5.5): all units share one clock in simulation.
 * PCIe to the BriansArch package.
-* The workers run a brute-force sweep of their partition of Z, not a port of
-  the getfactors solver core (spec 7.4). Units are not stopped early when one
-  finds a witness.
+* A worker gives its partition up only at the next step of its descent, so a
+  stop costs the work already in flight; on the small instance of this run
+  (2^7 assignments per worker) the workers of a unit finish close enough
+  together that only one of 32 gives up, and a stop pays off mostly between
+  units.
+* Workers above 32 variables fall back to sweeping their partition
+  ([docs/worker-sat3.md](worker-sat3.md)).

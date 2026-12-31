@@ -5,14 +5,16 @@
 // Coordinator: waits for the host's GO in HBM, starts the mega-lane harts,
 // waits for every mega-lane, writes the witness and DONE back to HBM.
 // Mega-lane hart: for each unit of its row, gives it its first global worker
-// index through its mailbox and releases it from reset; then waits for each to
-// finish and collects its result from the mailbox.
+// index through its mailbox and releases it from reset; then collects them as
+// they finish. As soon as any mega-lane has a witness, every unit still running
+// is held in reset: its partitions cannot matter any more (spec 7.4).
 #include "die.h"
 
 static volatile u64 start_flag;
 static volatile u64 row_done[256];
 static volatile u64 row_wit[256];
 static volatile u64 row_nsat[256];
+static volatile u64 found;             // a witness is in, anywhere on the die
 
 static void run_row(u64 r, u64 row, u64 wpu) {
     u64 b = r * row, w = 0, n = 0;
@@ -20,10 +22,32 @@ static void run_row(u64 r, u64 row, u64 wpu) {
         wr(UCTL(u, U_MBOX_TO), u * wpu);
         wr(UCTL(u, U_RUN), 1);
     }
-    for (u64 u = b; u < b + row; u++) {
-        while (!(rd(UCTL(u, U_STATUS)) & 2)) ;
-        u64 res = rd(UCTL(u, U_MBOX_FROM));
-        if (res >> 63) { w = res; n++; }
+    // Collect whichever unit finishes next, not in index order, so that a
+    // witness is in hand as early as it can be. Once it is, every unit of the
+    // row that has not finished is held in reset: its partitions no longer
+    // matter (spec 7.4).
+    u64 left = row;
+    u64 taken[256];
+    for (u64 u = b; u < b + row; u++) taken[u - b] = 0;
+
+    while (left) {
+        for (u64 u = b; u < b + row; u++) {
+            if (taken[u - b]) continue;
+            if (!(rd(UCTL(u, U_STATUS)) & 2)) continue;
+            u64 res = rd(UCTL(u, U_MBOX_FROM));
+            if (res >> 63) { w = res; n++; found = 1; }
+            taken[u - b] = 1;
+            left--;
+        }
+        if (found && left) {
+            for (u64 u = b; u < b + row; u++) {
+                if (taken[u - b]) continue;
+                wr(UCTL(u, U_RUN), 0);
+                wr(HBM_WIN + J_STOPPED + 8 * u, 1);
+                taken[u - b] = 1;
+                left--;
+            }
+        }
     }
     row_wit[r]  = w;
     row_nsat[r] = n;

@@ -57,9 +57,17 @@ _start:
     bnez  t3, 2b
 3:  fence rw, rw
 
+    # the stop flag starts clear: the workers poll it and give up their
+    # partitions once another worker has reported a witness
+    li    t1, 0x11800
+    add   t1, s3, t1
+    sd    zero, 0(t1)
+    fence rw, rw
+
     # 3. all lanes at once
     li    s0, 0
     li    s1, NL
+    li    s8, 0                    # cycle the stop flag went out (0: never)
 4:  slli  t0, s0, 20
     li    t1, LANES
     add   s2, t1, t0               # lane s0's registers
@@ -80,13 +88,47 @@ _start:
     addi  s0, s0, 1
     blt   s0, s1, 4b
 
-    li    s0, 0
+    # Wait for every worker of every lane to report. Each worker cleans its
+    # result line before ringing its doorbell, so a witness is in unit RAM as
+    # soon as it is found: set the stop flag then, and the workers still
+    # sweeping their partitions give up at their next step.
     li    t4, 0xFFFF
+    li    s6, 0                    # stop flag already set?
+15: li    s0, 0
+    li    s7, 1                    # every doorbell of every lane rung?
+16: slli  t0, s0, 20
+    li    t1, LANES
+    add   s2, t1, t0
+    ld    t0, 0x18(s2)
+    beq   t0, t4, 17f
+    li    s7, 0
+17: addi  s0, s0, 1
+    blt   s0, s1, 16b
+    bnez  s7, 20f                  # all reported: collect and clean
+    bnez  s6, 15b                  # a stop is already out; just wait
+    li    t1, 0x11000              # scan the results for a witness
+    add   t0, s3, t1
+    li    t2, 0
+    slli  t3, s1, 4                # 16 * NL workers
+18: ld    t5, 0(t0)
+    bltz  t5, 19f                  # (1 << 63) | Z
+    addi  t0, t0, 8
+    addi  t2, t2, 1
+    blt   t2, t3, 18b
+    j     15b
+19: li    t1, 0x11800              # ask the other workers to stop
+    add   t1, s3, t1
+    li    t0, 1
+    sd    t0, 0(t1)
+    fence rw, rw
+    li    s6, 1
+    csrr  s8, mcycle               # when the stop went out, for the host's report
+    j     15b
+
+20: li    s0, 0
 6:  slli  t0, s0, 20
     li    t1, LANES
     add   s2, t1, t0
-7:  ld    t0, 0x18(s2)             # every doorbell rung
-    bne   t0, t4, 7b
     sd    zero, 0x00(s2)           # stop the workers
     fence iorw, iorw
     li    t0, 2                    # CMD 2: clean the lane cache to unit RAM
@@ -126,9 +168,14 @@ _start:
     li    t2, 0
     slli  t3, s1, 4                # 16 * NL workers
     li    a1, 0
+    li    a2, 0                    # workers that gave their partition up
 9:  ld    t4, 0(t0)
-    bgez  t4, 10f
+    bgez  t4, 30f
     mv    a1, t4
+    j     10f
+30: slli  t5, t4, 1                # bit 62: gave up on the stop flag
+    bgez  t5, 10f
+    addi  a2, a2, 1
 10: addi  t0, t0, 8
     addi  t2, t2, 1
     blt   t2, t3, 9b
@@ -141,6 +188,17 @@ _start:
     add   t1, s10, t0
     sd    a1, 0(t1)                # into the mega-lane cache (write-allocate)
     sd    t0, 0x18(s11)            # ML_FLUSH: write it back to HBM and drop it
+
+    # diagnostics for the host: when this unit's stop went out, how many of its
+    # workers gave their partition up because of it (J_DIAG, 2 doublewords)
+    ld    t0, 0x20(s11)            # UNIT_ID
+    slli  t0, t0, 4
+    li    t1, 0x30000
+    add   t0, t0, t1
+    add   t1, s10, t0
+    sd    s8, 0(t1)
+    sd    a2, 8(t1)
+    sd    t0, 0x18(s11)            # ML_FLUSH
     sd    a1, 0x08(s11)            # MBOX_OUT
     fence iorw, iorw
     li    t1, FINISHER

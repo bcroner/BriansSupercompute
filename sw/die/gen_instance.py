@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a planted 3SAT instance for the die run.
 
-    gen_instance.py NVARS NCLAUSES TOTAL_WORKERS SEED OUT.bin
+    gen_instance.py NVARS NCLAUSES TOTAL_WORKERS SEED OUT.bin [PLANT_WORKER [LOW_BITS]]
 
 Every clause has exactly three literals over three distinct variables. A
 witness Z is planted in the partition of worker TOTAL_WORKERS - 3 (so on the
@@ -18,7 +18,9 @@ nvars, ncl, total, seed, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[
 chops = max(1, (total - 1).bit_length())
 assert chops <= nvars <= 30
 rng = random.Random(seed)
-z = ((total - 3) << (nvars - chops)) | rng.getrandbits(nvars - chops)
+plant = int(sys.argv[6]) if len(sys.argv) > 6 else total - 3
+low = int(sys.argv[7]) if len(sys.argv) > 7 else rng.getrandbits(nvars - chops)
+z = (plant << (nvars - chops)) | low
 
 clauses = []
 while len(clauses) < ncl:
@@ -38,4 +40,5 @@ with open(out, "wb") as f:
     f.write(struct.pack("<IIIIQQ", nvars, ncl, 0, 0, 0, 0))
     for c in clauses:
         f.write(struct.pack("<hhhh", c[0], c[1], c[2], 0))
-print(f"instance: {nvars} variables, {ncl} clauses, planted witness 0x{z:x}, {nsol} satisfying assignments")
+print(f"instance: {nvars} variables, {ncl} clauses, planted witness 0x{z:x} "
+      f"(worker {plant}), {nsol} satisfying assignments")

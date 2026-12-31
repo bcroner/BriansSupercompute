@@ -5,7 +5,9 @@
 // hand out partitions per mega-lane, the units read the instance through
 // their mega-lane caches and run it on their workers, and results come back
 // through mailboxes and HBM. The host checks the witness and ends the run
-// through tohost; this testbench checks the witness again against the instance.
+// through tohost; this testbench checks the witness again against the instance,
+// and that every unit either finished or was held in reset once the witness was
+// in, as many of them as the host reported.
 #include "Vbrians_supercompute_die.h"
 #include "verilated.h"
 #include "elf.hpp"
@@ -64,7 +66,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> uline(NUM_UNITS);
     uint64_t exitv = 0;
     bool exited = false;
-    uint64_t first_run = 0, all_done = 0;
+    uint64_t first_run = 0, all_done = 0, ran = 0;
     while (cyc < maxcycles && !exited) {
         tick();
         if (t->host_uart_valid_o) {
@@ -77,6 +79,7 @@ int main(int argc, char** argv) {
             if (c == '\n') { std::printf("dctrl: %s\n", dline.c_str()); dline.clear(); } else dline += c;
         }
         if (!first_run && t->unit_running_o) first_run = cyc;
+        ran |= (uint64_t)t->unit_running_o;
         if (!all_done && first_run && t->unit_exited_o == ((1ULL << NUM_UNITS) - 1)) {
             all_done = cyc;
             if (verbose) std::printf("tb: all %d units finished, cycle %llu\n", NUM_UNITS, (unsigned long long)cyc);
@@ -105,18 +108,38 @@ int main(int argc, char** argv) {
             witness_ok = s;
         }
     }
+    // every unit must have finished or been held in reset, and the host must
+    // have reported exactly the ones that were held
+    const uint64_t all = (NUM_UNITS >= 64) ? ~0ULL : ((1ULL << NUM_UNITS) - 1);
+    uint64_t exited_mask = (uint64_t)t->unit_exited_o;
+    uint64_t held = all & ~exited_mask;
+    bool held_ok = (held & (uint64_t)t->unit_running_o) == 0 && (held & ~ran) == 0;
+    int held_n = 0;
+    for (uint64_t m = held; m; m &= m - 1) held_n++;
+    int host_held = 0;
+    size_t hp = out.find(" held in reset");
+    if (hp != std::string::npos) {
+        size_t b = out.rfind(' ', hp - 1);
+        host_held = atoi(out.c_str() + b + 1);
+    }
+
     std::printf("tb: %d units, %llu cycles (units ran %llu-%llu); mega-lane hits %llu misses %llu write-backs %llu; "
                 "HBM reads %llu writes %llu\n",
-                NUM_UNITS, (unsigned long long)cyc, (unsigned long long)first_run, (unsigned long long)all_done,
+                NUM_UNITS, (unsigned long long)cyc, (unsigned long long)first_run,
+                (unsigned long long)(all_done ? all_done : cyc),
                 (unsigned long long)t->ml_hits_o, (unsigned long long)t->ml_misses_o,
                 (unsigned long long)t->ml_writebacks_o, (unsigned long long)t->hbm_reads_o,
                 (unsigned long long)t->hbm_writes_o);
+    if (held_n)
+        std::printf("tb: %d of %d units held in reset once the witness was in (host reported %d)\n",
+                    held_n, NUM_UNITS, host_held);
     bool ok = exited && exitv == 1 && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
-              t->unit_exited_o == ((1ULL << NUM_UNITS) - 1);
+              held_ok && held_n == host_held;
     if (!ok)
-        std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx\n", exited,
-                    (unsigned long long)exitv, witness_ok, (unsigned long long)t->hbm_oob_o,
-                    (unsigned long long)t->unit_exited_o);
+        std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx held=0x%llx "
+                    "(%d, host says %d)\n", exited, (unsigned long long)exitv, witness_ok,
+                    (unsigned long long)t->hbm_oob_o, (unsigned long long)exited_mask,
+                    (unsigned long long)held, held_n, host_held);
     else
         std::printf("tb: PASS\n");
     delete t;

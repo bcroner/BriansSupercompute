@@ -9,6 +9,7 @@
 #   make test           everything above
 #
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
+#   make worker-sat3    the worker's getfactors solver core against exhaustive search
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
 #   make die-lint       the die RTL, -Wall
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
@@ -198,6 +199,10 @@ NUM_UNITS   ?= 4
 ROW_UNITS   ?= 2
 HOST_HARTS  ?= 1
 DCTRL_HARTS ?= 3
+NVARS       ?= 14
+NCLAUSES    ?= 64
+PLANT       ?=
+LOW         ?=
 DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
@@ -235,7 +240,18 @@ die-full:
 	@echo "die-full: 256-unit die (65,536 workers, 4,352 unit controllers, 17 die controllers, 4 host harts) verilates clean"
 
 die-sw:
-	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)
+	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES) PLANT=$(PLANT) LOW=$(LOW) NVARS=$(NVARS) NCLAUSES=$(NCLAUSES)
+
+# The ported solver core (spec 7.4) built for the host: every partition of random
+# instances against exhaustive search (tb/tb_worker_sat3.cpp)
+SAT3_N ?= 400
+build/tb_worker_sat3: tb/tb_worker_sat3.cpp sw/unit/getfactors/worker_sat3.c
+	@mkdir -p build
+	$(CXX) -O2 -std=c++17 -Wall -Wextra -o $@ tb/tb_worker_sat3.cpp
+
+worker-sat3: build/tb_worker_sat3
+	build/tb_worker_sat3 1 $(SAT3_N)
+	build/tb_worker_sat3 7 $(SAT3_N)
 
 $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir $(dir $(DSIM)) \

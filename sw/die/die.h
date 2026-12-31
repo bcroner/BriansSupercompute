@@ -33,7 +33,9 @@ typedef short         i16;
 #define J_DONE      0x10008UL   // die controllers -> host: 1 = finished
 #define J_WITNESS   0x10010UL   // (1 << 63) | Z, or 0 if no partition was satisfiable
 #define J_UNITS_SAT 0x10018UL   // how many units reported a satisfying assignment
+#define J_STOPPED   0x10020UL   // u64 per unit: 1 = the die controller stopped it early
 #define J_RESULTS   0x20000UL   // u64 per unit, written by the units through their mega-lane cache
+#define J_DIAG      0x30000UL   // 2 u64 per unit: the cycle its stop flag went out, workers that gave up
 
 // unit RAM layout (see sw/unit/getfactors/worker_sat3.c)
 #define UNIT_RAM    0x80000000UL
