@@ -17,6 +17,8 @@
 #   make die-lint       the die RTL, -Wall
 #   make die-getfactors the die end to end: host, die controllers, 4 units, getfactors 3SAT
 #   make die-gals       the die end to end with the units on different clocks (spec 5.5)
+#   make cluster-linux  Linux on a die cluster on its own (spec 6.1), hours of simulation
+#   make die-linux      the same image on the whole die (tens of hours)
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
@@ -226,7 +228,7 @@ PLANT       ?=
 LOW         ?=
 DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
-DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)/Vbrians_supercompute_die
+DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)/Vbrians_supercompute_die
 
 # Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
 # ports against a golden memory, with 4-line slices so lines are evicted all the time,
@@ -279,6 +281,66 @@ $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) \
 	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
+
+# Linux on the die's clusters (spec 6.1 and 6.2, sw/die/linux): the host
+# cluster boots a distro base, the die-controller cluster a StripperOS micro
+# profile. Each image is OpenSBI with the kernel and its initramfs as payload,
+# loaded into that cluster's RAM at 0x8000_0000. The run types a command at the
+# shell and passes when the shell answers, so it covers the kernel, user space,
+# the PLIC and the console both ways.
+DIE_LINUX_W   := build/die-linux
+DIE_LINUX_RAM ?= 32
+DIE_LINUX_CYC ?= 2000000000
+
+# The image is built for the shape the simulation has, so HOST_HARTS and
+# DCTRL_HARTS carry into the device tree and the kernel's NR_CPUS. The die's own
+# host cluster has 4 harts (make die-linux HOST_HARTS=4); the default 1 keeps
+# the boot short to simulate.
+HOST_IMG  := $(DIE_LINUX_W)/fw_payload-host-$(HOST_HARTS).bin
+DCTRL_IMG := $(DIE_LINUX_W)/fw_payload-dctrl-$(DCTRL_HARTS).bin
+
+$(HOST_IMG):
+	sw/die/linux/build.sh host $(HOST_HARTS) $(DIE_LINUX_RAM) $(DIE_LINUX_W)
+	cp $(DIE_LINUX_W)/fw_payload-host.bin $@
+
+$(DCTRL_IMG):
+	sw/die/linux/build.sh dctrl $(DCTRL_HARTS) 16 $(DIE_LINUX_W)
+	cp $(DIE_LINUX_W)/fw_payload-dctrl.bin $@
+
+# The cluster on its own (rtl/die/die_cluster.sv): the same module the die
+# instantiates, with nothing else around it, so a boot is hours rather than the
+# days the whole die would take.
+CLUSTER_HARTS ?= $(HOST_HARTS)
+CLUSTER_RAM   ?= $(DIE_LINUX_RAM)
+CLSIM := obj_cluster$(CLUSTER_HARTS)/Vdie_cluster
+$(CLSIM): $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv tb/tb_cluster.cpp
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_cluster$(CLUSTER_HARTS) \
+	  $(CTRL_VFLAGS) -GNH=$(CLUSTER_HARTS) -GRAM_BYTES=$$(( $(CLUSTER_RAM) * 1024 * 1024 )) \
+	  --top-module die_cluster $(CTRL_RTL) rtl/controller/plic.sv rtl/die/die_cluster.sv $(CURDIR)/tb/tb_cluster.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb" > obj_cluster.log 2>&1 || (grep -m20 -E "%Error|error" obj_cluster.log; false)
+
+cluster-linux: $(HOST_IMG) $(CLSIM)
+	$(CLSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
+	  '+input_after=# ' '+input=uname -a; nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+
+# the die-controller cluster's own profile, on as many harts as the die
+# simulation gives it (one per mega-lane, plus the coordinator)
+cluster-linux-dctrl:
+	$(MAKE) cluster-linux-dctrl-run CLUSTER_HARTS=$(DCTRL_HARTS) CLUSTER_RAM=16
+
+cluster-linux-dctrl-run: $(DCTRL_IMG) $(CLSIM)
+	$(CLSIM) +bin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
+	  '+input_after=# ' '+input=nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+
+# The same image on the whole die (tens of hours of simulation: the die's units
+# are evaluated every cycle even while they are held in reset).
+die-linux: $(HOST_IMG) $(DSIM)
+	$(DSIM) +hostbin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
+	  '+input_after=# ' '+input=uname -a; nproc; echo DIE-LINUX-OK\n' '+pass_on=DIE-LINUX-OK'
+
+die-linux-dctrl: $(DCTRL_IMG) $(DSIM)
+	$(DSIM) +dctrlbin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
+	  '+pass_on=controller cluster'
 
 # The crossing between a unit and the mesh, on its own (spec 5.5)
 CSIM := obj_cdc/Vunit_port_cdc

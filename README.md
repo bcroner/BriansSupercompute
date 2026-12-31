@@ -2,7 +2,7 @@
 
 A 65,536-worker RISC-V die built to run the [getfactors](https://github.com/bcroner/getfactors) 3SAT solver, paired on one board with a [BriansArch](https://github.com/bcroner/BriansArch) accelerator die ([BriansChip](https://github.com/bcroner/BriansChip)).
 
-Status: **RTL in simulation, all five build-plan steps done** (section 11): worker,
+Status: **RTL in simulation, all five build-plan steps done, and Linux on the clusters** (section 11): worker,
 lane, unit (booting SMP Linux) and the whole die, with an end-to-end getfactors
 3SAT run from the host through the die controllers to the workers
 ([`docs/die.md`](docs/die.md)), the workers running the getfactors solver core
@@ -478,17 +478,25 @@ width of the window (5.3, `make unit-test-hbm`); and the board link to
 BriansArch is modelled with its root complex, DMA and endpoint (section 9,
 `make pcie-test`).
 
+Linux is on the clusters too (7.5, 6.1, 6.2): both have a PLIC, console input
+and the RAM for it, `sw/die/linux/` builds the two profiles (a distro base on
+the host, a StripperOS micro profile on the die controllers), and
+`make cluster-linux` and `make cluster-linux-dctrl` boot them on the cluster
+module, through to a command typed at the shell: 53.5 million cycles for the
+host profile and 46.5 million for the controller profile, which brings up its
+secondary harts on the way ([`docs/die.md`](docs/die.md),
+[host log](docs/logs/die-host-cluster-linux-boot.log),
+[controller log](docs/logs/die-dctrl-cluster-linux-boot.log)).
+`make die-linux` runs the same image on the whole die, which is tens of hours of
+simulation.
+
 Next:
 
-1. **Linux on the host and die controllers** (7.5, 6.1). Both clusters run bare
-   metal. The unit already boots 17-hart SMP Linux
-   ([`docs/unit.md`](docs/unit.md)), so the pieces exist; the die clusters need a
-   PLIC, more RAM than today's 1 MB and 256 KB, their own device trees and the
-   two images (a distro on the host, a StripperOS micro profile on the die
-   controllers), and a long simulation.
-2. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
-3. **How the shared area and the partitions share HBM** on the full die, where
+1. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+2. **How the shared area and the partitions share HBM** on the full die, where
    256 partitions of 256 MB are the whole 64 GB (docs/die.md).
+3. **The whole-die Linux boot**, which needs either patience or a faster model
+   than Verilator's for the units that are held in reset.
 
 ## Sources
 
