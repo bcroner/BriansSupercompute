@@ -9,6 +9,7 @@
 #   make test           everything above
 #
 #   make unit-test      one unit, bare metal (docs/unit.md); unit-linux boots SMP Linux on it
+#   make unit-test-hbm  the same with the unit's HBM partition on the die (spec 5.3)
 #   make worker-sat3    the worker's getfactors solver core against exhaustive search
 #   make mesh-test      mega-lane caches and HBM, random traffic against a golden memory
 #   make cdc-test       the unit-to-mesh clock-domain crossing (spec 5.5)
@@ -156,6 +157,23 @@ $(USIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
 	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit.log; false)
 
 unit-sim: $(USIM)
+
+# The same unit with its HBM partition on the die (spec 5.3): the window at
+# 0x1_0000_0000 is not memory here but this unit's slice of the die's HBM,
+# reached over the die port, which tb/tb_unit.cpp stands in for.
+UHSIM := obj_unit_hbm$(UNIT_LANES)/Vunit
+$(UHSIM): $(UNIT_RTL) tb/tb_unit.cpp tb/controller/*.hpp $(SOFTFLOAT)
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_unit_hbm$(UNIT_LANES) \
+	  +define+BRV_TRACE +define+UNIT_LANES=$(UNIT_LANES) +define+UNIT_HBM_MB=$(UNIT_HBM_MB) +define+UNIT_HBM_VIA_DIE $(CTRL_VFLAGS) \
+	  --top-module unit $(UNIT_RTL) $(CURDIR)/tb/tb_unit.cpp \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb/controller -I$(SF_INC) -DUNIT_LANES=$(UNIT_LANES) -DUNIT_HBM_MB=$(UNIT_HBM_MB) -DUNIT_HBM_VIA_DIE" \
+	  -LDFLAGS "$(CURDIR)/$(SOFTFLOAT)" > obj_unit_hbm.log 2>&1 || (grep -m20 -E "%Error|error" obj_unit_hbm.log; false)
+
+# the same program as unit-test, so the lanes' jobs and results, the controllers'
+# loads, stores, atomics and LR/SC in the partition all go over the die port
+unit-test-hbm: $(UHSIM) build/unit_test$(UNIT_LANES).elf
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000
+	$(UHSIM) +elf=build/unit_test$(UNIT_LANES).elf +maxcycles=20000000 +extlat=11
 
 build/unit_test$(UNIT_LANES).elf: sw/unit/unit_test.S sw/unit/link.ld
 	@mkdir -p build

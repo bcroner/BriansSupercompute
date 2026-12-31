@@ -192,6 +192,16 @@ and no sharing.
 enforced partitions of 256 MB. Unit Linux sees it as a second, slower memory
 node (page cache, larger user data, worker datasets).
 
+As built ([`docs/die.md`](docs/die.md), `HBM_VIA_DIE`): the unit's window at
+`0x1_0000_0000` is its own slice of the die's HBM, reached over the die port
+through its row's mega-lane cache, and the window is exactly as wide as the
+partition, so a unit cannot address another's. The controllers do not cache
+that range (the mega-lane cache does); their atomics there read and write back
+over the die port, and a lane's line goes out as sixteen doublewords.
+`make unit-test-hbm` runs the whole bare-metal unit test with the partition on
+the die, and in the die run every unit signs its own partition for the host to
+check.
+
 The 4 MB on-die option was considered and not chosen.
 
 For scale: Linux without an MMU has booted to a BusyBox shell on RISC-V in 8
@@ -462,26 +472,23 @@ activity.
    searching.
 
 Since then: every unit has its own clock and its own clock domain at the mesh
-boundary (5.5, `make cdc-test`, `make die-gals`), and the board link to
+boundary (5.5, `make cdc-test`, `make die-gals`); each unit's HBM partition is
+carried over its row's mega-lane cache, with the partitioning enforced by the
+width of the window (5.3, `make unit-test-hbm`); and the board link to
 BriansArch is modelled with its root complex, DMA and endpoint (section 9,
 `make pcie-test`).
 
 Next:
 
-1. **The unit's private HBM partition over the mega-lane** (5.3). Each unit's
-   256 MB window at `0x1_0000_0000` is still modelled inside the unit instead of
-   being carried to the die's HBM through the row's mega-lane cache, with the
-   partitioning enforced in hardware. The unit's controllers cache that range,
-   so it needs line fills and write-backs over the die port (eight doublewords a
-   line) and the same for the lanes' refill port, not just an address
-   translation.
-2. **Linux on the host and die controllers** (7.5, 6.1). Both clusters run bare
+1. **Linux on the host and die controllers** (7.5, 6.1). Both clusters run bare
    metal. The unit already boots 17-hart SMP Linux
    ([`docs/unit.md`](docs/unit.md)), so the pieces exist; the die clusters need a
    PLIC, more RAM than today's 1 MB and 256 KB, their own device trees and the
    two images (a distro on the host, a StripperOS micro profile on the die
    controllers), and a long simulation.
-3. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+2. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+3. **How the shared area and the partitions share HBM** on the full die, where
+   256 partitions of 256 MB are the whole 64 GB (docs/die.md).
 
 ## Sources
 

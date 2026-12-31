@@ -37,6 +37,8 @@ jobs:
         run: make unit-test UNIT_LANES=2
       - name: The worker's getfactors solver core against exhaustive search
         run: make worker-sat3
+      - name: Unit, 2 lanes, with its HBM partition on the die (spec 5.3), at two die-port latencies
+        run: make unit-test-hbm UNIT_LANES=2
       - name: Mega-lane mesh and HBM, random traffic against a golden memory (4, 8, 16 units)
         run: make mesh-test
       - name: The unit-to-mesh clock-domain crossing, at four clock ratios

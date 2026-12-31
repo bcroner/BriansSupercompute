@@ -27,6 +27,8 @@ typedef short         i16;
 #define I_LANES     0x10
 #define I_HOST      0x18
 #define I_DCTRL     0x20
+#define I_HBM_PART  0x28        // where the units' HBM partitions start in die HBM (spec 5.3)
+#define I_HBM_PSZ   0x30        // bytes per partition
 
 // job layout in HBM (offsets from the start of HBM)
 #define J_INSTANCE  0x00000UL   // sat3_header_t, then the clauses

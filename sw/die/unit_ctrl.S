@@ -180,7 +180,26 @@ _start:
     addi  t2, t2, 1
     blt   t2, t3, 9b
 
+    # 4b. this unit's own HBM partition (spec 5.3): write a signature into it
+    # through the mega-lane cache, read it back, and flush it out so the host
+    # can check from the die side that every unit wrote its own partition and
+    # nobody else's. HBM_OFF (die register 0x38) says where the partition is.
+    li    t0, 0x100000000          # the unit's window on its partition
+    ld    t1, 0x20(s11)            # UNIT_ID
+    li    t2, 0xC0FFEE00
+    add   t2, t2, t1               # signature: 0xC0FFEE00 + unit id
+    sd    t2, 0(t0)
+    fence rw, rw
+    ld    t3, 0(t0)                # read it back through the die port
+    bne   t3, t2, part_bad
+    ld    t0, 0x38(s11)            # HBM_OFF: this partition's offset in die HBM
+    sd    t0, 0x18(s11)            # ML_FLUSH: push the line out to HBM
+    j     5f
+part_bad:
+    addi  s5, s5, 1                # counts as a failure, like a checksum mismatch
+
     # 5. report: HBM slot J_RESULTS + 8 * UNIT_ID, flushed to HBM; mailbox; finisher
+5:
     ld    t0, 0x20(s11)            # UNIT_ID
     slli  t0, t0, 3
     li    t1, 0x20000

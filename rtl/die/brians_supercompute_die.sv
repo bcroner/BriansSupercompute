@@ -56,6 +56,11 @@ module brians_supercompute_die
     parameter logic [63:0] DCTRL_RAM_BYTES = 64'h0004_0000,
     parameter int unsigned ML_SLICE_LINES = 2048,   // 256 KB per unit, 4 MB per mega-lane
     parameter int unsigned HBM_LAT        = 24,
+    // Each unit's private HBM partition (spec 5.3): UNIT_HBM_MB of the die's HBM,
+    // starting at HBM_PART_BASE so the clusters' shared area at the bottom of HBM
+    // (the job of docs/die.md) stays clear of them. A unit's window is exactly
+    // its partition, so it cannot address another's.
+    parameter logic [63:0] HBM_PART_BASE  = 64'h40_0000,
     parameter int unsigned HBM_SIM_MB     = 16
 )(
     input  logic                  clk,
@@ -286,6 +291,8 @@ module brians_supercompute_die
                         12'h010: cr_rdata[cw_cs] <= 64'(UNIT_LANES);
                         12'h018: cr_rdata[cw_cs] <= 64'(HOST_HARTS);
                         12'h020: cr_rdata[cw_cs] <= 64'(DCTRL_HARTS);
+                        12'h028: cr_rdata[cw_cs] <= HBM_PART_BASE;
+                        12'h030: cr_rdata[cw_cs] <= 64'(UNIT_HBM_MB) << 20;
                         default: cr_rdata[cw_cs] <= '0;
                     endcase
                 end
@@ -352,6 +359,9 @@ module brians_supercompute_die
                                 64'h20:  ur_rdata[gu] <= 64'(gu);
                                 64'h28:  ur_rdata[gu] <= 64'(NUM_UNITS);
                                 64'h30:  ur_rdata[gu] <= 64'(RW);
+                                // where this unit's HBM partition is in die HBM,
+                                // so its software can flush a line of it out
+                                64'h38:  ur_rdata[gu] <= HBM_PART_BASE + 64'(gu) * (64'(UNIT_HBM_MB) << 20);
                                 default: ur_rdata[gu] <= '0;
                             endcase
                         end
@@ -395,7 +405,8 @@ module brians_supercompute_die
             );
 
             // the unit's own side of the die port, in its own clock
-            logic        ex_req, ex_we, ex_ready;
+            logic        ex_req, ex_we, ex_ready, ex_lane_unused;
+            logic [15:0] ex_dbg_unused;
             logic [63:0] ex_addr, ex_wdata, ex_rdata;
             logic [7:0]  ex_wmask;
 
@@ -421,9 +432,12 @@ module brians_supercompute_die
             );
 
             unit #(
-                .NL        (UNIT_LANES),
-                .HBM_BYTES (64'(UNIT_HBM_MB) << 20),
-                .MTIME_EXT (1'b1)
+                .NL          (UNIT_LANES),
+                .HBM_BYTES   (64'(UNIT_HBM_MB) << 20),
+                .MTIME_EXT   (1'b1),
+                // the partition is the die's HBM, through this row's mega-lane cache
+                .HBM_VIA_DIE (1'b1),
+                .HBM_DIE_OFF (HBM_PART_BASE + 64'(u) * (64'(UNIT_HBM_MB) << 20))
             ) u_unit (
                 .clk             (uclk[u]),
                 .rst_n           (urst_n),
@@ -456,7 +470,9 @@ module brians_supercompute_die
                 .ext_wdata_o     (ex_wdata),
                 .ext_wmask_o     (ex_wmask),
                 .ext_ready_i     (ex_ready),
-                .ext_rdata_i     (ex_rdata)
+                .ext_rdata_i     (ex_rdata),
+                .ext_lane_o      (ex_lane_unused),
+                .dbg_die_o       (ex_dbg_unused)
             );
         end
     endgenerate

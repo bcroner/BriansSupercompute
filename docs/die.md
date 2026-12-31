@@ -66,7 +66,7 @@ CLINT, UART and finisher as in a unit):
 | `0x40_0000_0000 + a` | die HBM byte `a`, straight to HBM |
 | `0x100_0000_0000 + (u << 32)` | unit `u`'s control window, below |
 | `0x200_0000_0000` | the same registers in every unit at once (writes only) |
-| `0x300_0000_0000` | die information: `NUM_UNITS`, `ROW_UNITS`, `UNIT_LANES`, `HOST_HARTS`, `DCTRL_HARTS` at 0x00-0x20 |
+| `0x300_0000_0000` | die information: `NUM_UNITS`, `ROW_UNITS`, `UNIT_LANES`, `HOST_HARTS`, `DCTRL_HARTS` at 0x00-0x20, then where the HBM partitions start (`0x28`) and how big each one is (`0x30`) |
 
 Unit control window:
 
@@ -170,6 +170,47 @@ worker RTL. It is not part of the push CI (GitHub's hosted runner was shut
 down part way through it); run it locally or from the Actions tab
 (`.github/workflows/die-full.yml`). `die-lint` lints the die at the simulated shape and the mesh at 256
 units.
+
+## Each unit's HBM partition, over the mega-lane (spec 5.3)
+
+A unit's window at `0x1_0000_0000` is not memory inside the unit: it is that
+unit's own slice of the die's HBM, `UNIT_HBM_MB` wide, starting at
+`HBM_PART_BASE + unit * UNIT_HBM_MB`, reached over the die port through the
+row's mega-lane cache like everything else the unit reads from HBM. The window
+is exactly as wide as the partition, so a unit cannot address another unit's
+partition at all: that is the hardware enforcement the spec asks for. The
+partitions start at `HBM_PART_BASE` (4 MB in simulation) so the clusters' job
+area at the bottom of HBM stays clear of them; `HBM_OFF` tells a unit where its
+own partition is, and the die information window says where the partitions
+start and how big they are.
+
+Inside the unit (`rtl/unit/unit.sv`, `HBM_VIA_DIE`):
+
+* **The controllers do not cache it.** Their L1Ds cache unit RAM only
+  (`MEM2_BYTES` is 0 for them), so a load or store in the window is one
+  doubleword on the die port. The mega-lane cache is what caches it, which is
+  where the spec puts the caching for HBM ("the mega-lane cache sits between
+  unit traffic to HBM and the HBM ports").
+* **Atomics work.** An atomic in the window reads over the die port and writes
+  the result back (`X_AMO_WR`); the partition is this unit's alone, so the
+  read-modify-write is atomic for everything that can reach it. LR/SC use the
+  bus's reservations as they do for unit RAM: SC only goes out if the
+  reservation still holds. Atomics on the rest of the die port are still
+  unsupported.
+* **A lane's line goes out whole.** A refill or a write-back of a 128-byte line
+  in the window is sixteen doublewords on the die port (`X_LINE`), and such a
+  line is not written into the unit's memory and not broadcast to the L1Ds,
+  which do not hold that range.
+* The die port serves one transfer at a time, lanes before controllers.
+
+`make unit-test-hbm` runs the whole bare-metal unit test
+([docs/unit.md](unit.md)) with the partition on the die, the testbench standing
+in for the mega-lane cache and HBM behind it: the lanes' second run takes its
+job and leaves its results there, and the unit controller's loads, stores,
+atomics and LR/SC in the partition all go over the die port. It is run at two
+die-port latencies (3 and 11 cycles). In the die run itself every unit writes a
+signature into its own partition, reads it back and flushes it out, and the host
+checks from the die side that each partition holds its own unit's signature.
 
 ## Per-unit clocks (spec 5.5)
 
