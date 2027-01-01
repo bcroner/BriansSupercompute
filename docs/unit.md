@@ -89,6 +89,19 @@ are correct, with the job and its results in HBM. 136 million cycles; all 448
 million controller instructions, OpenSBI and kernel included, checked one by
 one against the reference model.
 
+**With the partition on the die** (`make unit-linux-hbm`, log in
+[`docs/logs/unit-linux-die-hbm-boot.log`](logs/unit-linux-die-hbm-boot.log)): the
+same image, 3 controllers and 2 lanes, with the 64 MB behind the die port, so
+most of what the kernel allocates, page tables and all user code come over it.
+It boots to the shell in 18.5 s of kernel time, against under 2 s with the
+partition inside the unit: the L1Ds do not cache the partition, so every load and
+store there is a die-port access. Every controller instruction was checked
+against the model up to there. The run was stopped while the shell was writing a
+1 MB file, before its lane jobs; `make unit-test-hbm` covers those on bare metal.
+
+The two results above and below are from before the controllers had instruction
+caches; this one and the bare-metal tests are with them.
+
 **Full unit** (`make unit-linux-full`, log in
 [`docs/logs/unit16-linux-boot.log`](logs/unit16-linux-boot.log), run on a
 MacBook Air M5 in about 24 hours): SMP Linux on all 17 controllers (`smp:

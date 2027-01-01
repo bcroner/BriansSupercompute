@@ -469,8 +469,8 @@ activity.
    16 lanes at once from user space, every result correct and every one of
    3.5 billion controller instructions checked against the model. Also tested
    at 3 controllers / 2 lanes (Linux) and 2, 4 and 16 lanes (bare metal). Those
-   Linux runs predate the controllers' instruction caches; see docs/unit.md for
-   what has been rerun since.
+   Linux runs predate the controllers' instruction caches; with them, a
+   3-controller unit boots to its shell with its HBM partition on the die.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter. **Done**: [`docs/die.md`](docs/die.md). Write-back, line-interleaved
    mega-lane caches over 4 HBM stacks, the host and die-controller clusters on the

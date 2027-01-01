@@ -446,8 +446,8 @@ contiguous region, and at 16 MB SPARSEMEM cannot even allocate its section map.
 
 | profile | harts | cycles to an answered command | log |
 |---|---|---|---|
-| host | 1 | @HC@ | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
-| dctrl | 3 | @DC@ | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
+| host | 1 | 56,220,612 | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
+| dctrl | 3 | 48,087,311 | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
 
 ## Not done here
 

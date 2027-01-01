@@ -1,3 +1,5 @@
+tb-cluster: 4719 KB at 0x80000000
+
 OpenSBI v1.6
    ____                    _____ ____ _____
   / __ \                  / ____|  _ \_   _|
@@ -8,7 +10,7 @@ OpenSBI v1.6
         | |
         |_|
 
-Platform Name               : BriansSupercompute die, controller cluster, 3 harts
+Platform Name               : BriansSupercompute die, dctrl cluster, 3 harts
 Platform Features           : medeleg
 Platform HART Count         : 3
 Platform IPI Device         : aclint-mswi
@@ -17,7 +19,7 @@ Platform Console Device     : uart8250
 Platform HSM Device         : ---
 Platform PMU Device         : ---
 Platform Reboot Device      : ---
-Platform Shutdown Device    : ---
+Platform Shutdown Device    : syscon-poweroff
 Platform Suspend Device     : ---
 Platform CPPC Device        : ---
 Firmware Base               : 0x80000000
@@ -28,18 +30,19 @@ Firmware Heap Offset        : 0x4c000
 Firmware Heap Size          : 45 KB (total), 2 KB (reserved), 11 KB (used), 31 KB (free)
 Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
 Runtime SBI Version         : 2.0
-Standard SBI Extensions     : ipi,pmu,hsm,rfnc,time,base,legacy,dbcn
+Standard SBI Extensions     : ipi,pmu,srst,hsm,rfnc,time,base,legacy,dbcn
 Experimental SBI Extensions : sse,fwft
 
 Domain0 Name                : root
 Domain0 Boot HART           : 0
 Domain0 HARTs               : 0*,1*,2*
-Domain0 Region00            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
-Domain0 Region01            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
-Domain0 Region02            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
-Domain0 Region03            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
-Domain0 Region04            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
-Domain0 Region05            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Region00            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region01            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region02            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region03            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+Domain0 Region04            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+Domain0 Region05            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
 Domain0 Next Address        : 0x0000000080200000
 Domain0 Next Arg1           : 0x0000000080ff0000
 Domain0 Next Mode           : S-mode
@@ -58,13 +61,14 @@ Boot HART MHPM Info         : 0 (0x00000000)
 Boot HART Debug Triggers    : 0 triggers
 Boot HART MIDELEG           : 0x0000000000000222
 Boot HART MEDELEG           : 0x000000000000b109
-[    0.000000] Linux version 6.12.0 (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #2 SMP Thu Dec 31 13:35:08 PST 2026
-[    0.000000] Machine model: BriansSupercompute die, controller cluster, 3 harts
+[    0.000000] Linux version 6.12.0-dirty (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #3 SMP Thu Dec 31 16:54:27 PST 2026
+[    0.000000] Machine model: BriansSupercompute die, dctrl cluster, 3 harts
 [    0.000000] SBI specification v2.0 detected
 [    0.000000] SBI implementation ID=0x1 Version=0x10006
 [    0.000000] SBI TIME extension detected
 [    0.000000] SBI IPI extension detected
 [    0.000000] SBI RFENCE extension detected
+[    0.000000] SBI SRST extension detected
 [    0.000000] SBI DBCN extension detected
 [    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
 [    0.000000] printk: legacy bootconsole [sbi0] enabled
@@ -96,42 +100,45 @@ Boot HART MEDELEG           : 0x000000000000b109
 [    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
 [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
 [    0.000050] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
-[    0.004150] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
-[    0.006639] pid_max: default: 4096 minimum: 301
-[    0.010358] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.012469] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.079624] ASID allocator disabled (0 bits)
-[    0.089729] rcu: Hierarchical SRCU implementation.
-[    0.090760] rcu: 	Max phase no-delay instances is 1000.
-[    0.121356] smp: Bringing up secondary CPUs ...
-[    0.218221] smp: Brought up 1 node, 3 CPUs
-[    0.240386] Memory: 11520K/16384K available (1104K kernel code, 559K rwdata, 248K rodata, 754K init, 225K bss, 3712K reserved, 0K cma-reserved)
-[    0.257392] devtmpfs: initialized
-[    0.341210] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
-[    0.343106] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
-[    0.486514] clocksource: Switched to clocksource riscv_clocksource
-[    0.582880] workingset: timestamp_bits=62 max_order=12 bucket_order=0
-[    1.311895] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 3 handlers for 6 contexts.
-[    1.331620] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
-[    1.371861] printk: legacy console [ttyS0] disabled
-[    1.387989] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
-[    1.391243] printk: legacy console [ttyS0] enabled
-[    1.391243] printk: legacy console [ttyS0] enabled
-[    1.393430] printk: legacy bootconsole [sbi0] disabled
-[    1.393430] printk: legacy bootconsole [sbi0] disabled
-[    1.691011] clk: Disabling unused clocks
-[    2.863211] Freeing unused kernel image (initmem) memory: 748K
-[    2.864380] Kernel memory protection not selected by kernel config.
-[    2.887032] Run /init as init process
+[    0.004157] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.006705] pid_max: default: 4096 minimum: 301
+[    0.010894] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.012596] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.097964] ASID allocator disabled (0 bits)
+[    0.108232] rcu: Hierarchical SRCU implementation.
+[    0.109300] rcu: 	Max phase no-delay instances is 1000.
+[    0.140424] smp: Bringing up secondary CPUs ...
+[    0.236615] smp: Brought up 1 node, 3 CPUs
+[    0.260239] Memory: 11520K/16384K available (1108K kernel code, 553K rwdata, 250K rodata, 754K init, 225K bss, 3712K reserved, 0K cma-reserved)
+[    0.277335] devtmpfs: initialized
+[    0.362495] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.364840] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+[    0.440575] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.467353] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.523758] clocksource: Switched to clocksource riscv_clocksource
+[    0.620223] workingset: timestamp_bits=62 max_order=12 bucket_order=0
+[    1.356237] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 3 handlers for 6 contexts.
+[    1.380121] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    1.431099] printk: legacy console [ttyS0] disabled
+[    1.447894] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[    1.450726] printk: legacy console [ttyS0] enabled
+[    1.450726] printk: legacy console [ttyS0] enabled
+[    1.453401] printk: legacy bootconsole [sbi0] disabled
+[    1.453401] printk: legacy bootconsole [sbi0] disabled
+[    1.492950] bsc 4000000000.units: error -19: 0 units do not fit the device tree
+[    1.766481] clk: Disabling unused clocks
+[    2.940980] Freeing unused kernel image (initmem) memory: 748K
+[    2.942149] Kernel memory protection not selected by kernel config.
+[    2.972169] Run /init as init process
 
 *** BriansSupercompute die, controller cluster: 3 harts, one per mega-lane ***
 
 
 
-BusyBox v1.36.1 (2026-12-31 13:22:03 PST) built-in shell (ash)
+BusyBox v1.36.1 (2026-12-31 15:27:27 PST) built-in shell (ash)
 
 # nproc; echo CLUSTER-LINUX-$((21 * 2))
 3
 CLUSTER-LINUX-42
-tb-cluster: 47010776 cycles, 7492 bytes of console output
+tb-cluster: 48087311 cycles, 7914 bytes of console output
 tb-cluster: PASS (saw "CLUSTER-LINUX-42")
