@@ -7,7 +7,7 @@
 //     are at 0x2000_0000 + (k << 20) (4 KB used); its workers' hart ids are
 //     NL + 1 + 16k + w.
 //   * Unit RAM, 8 MB at 0x8000_0000, and the unit's HBM partition at
-//     0x1_0000_0000 (128 MB on the die), both behavioral here and treated
+//     0x1_0000_0000 (255 MB on the die), both behavioral here and treated
 //     alike: cached by the L1Ds, page tables may live in either, lanes cache
 //     both. The controllers use it
 //     through one round-robin bus (one transaction per cycle; every store is

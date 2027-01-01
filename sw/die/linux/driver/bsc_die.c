@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * BriansSupercompute die: the units and the link to the BriansArch package
- * (spec 7.5), for Linux on the host and die-controller clusters.
+ * BriansSupercompute die: the units (spec 7.5), for Linux on the host and die-controller clusters.
  *
  *   bcroner,supercompute-units   /dev/bsc      load, clock, start, stop and watch
  *                                              units, their consoles, the die's
  *                                              memory windows
- *   bcroner,supercompute-pcie    /dev/bscpcie  link, mailbox, endpoint memory, DMA
  *
- * Registers: docs/die.md. Both are interrupt driven through the cluster's PLIC.
+ * Registers: docs/die.md. Interrupt driven through the cluster's PLIC. The link
+ * to the BriansArch package has its own driver, ../pcie_rc/brians_pcie_rc.c.
  * Built into the kernel by sw/die/linux/build-kernel.sh.
  */
 #include <linux/bitops.h>
-#include <linux/completion.h>
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
-#include <linux/iopoll.h>
 #include <linux/kfifo.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
@@ -385,201 +382,3 @@ static struct platform_driver bsc_driver = {
 	.driver = { .name = "bsc", .of_match_table = bsc_of, .suppress_bind_attrs = true },
 };
 builtin_platform_driver(bsc_driver);
-
-/* ---------------- the link to the BriansArch package ---------------- */
-
-#define P_CTRL		0x00
-#define P_STATUS	0x08
-#define P_MBOX_OUT	0x10
-#define P_MBOX_IN	0x18
-#define P_WIN_ADDR	0x20
-#define P_WIN_DATA	0x28
-#define P_DMA_EP	0x30
-#define P_DMA_HBM	0x38
-#define P_DMA_LEN	0x40
-#define P_DMA_GO	0x48
-#define P_IRQ_EN	0x50
-#define ST_UP		1
-#define ST_BUSY		2
-#define ST_DONE		4
-
-struct bscp {
-	void __iomem *r;
-	struct mutex lock;			/* the window, the DMA engine */
-	struct completion done;
-	u64 irqs;
-	struct miscdevice misc;
-};
-
-static irqreturn_t bscp_irq(int irq, void *p)
-{
-	struct bscp *b = p;
-
-	if (!(readq(b->r + P_STATUS) & ST_DONE))
-		return IRQ_NONE;
-	writeq(ST_DONE, b->r + P_STATUS);
-	WRITE_ONCE(b->irqs, b->irqs + 1);
-	complete(&b->done);
-	return IRQ_HANDLED;
-}
-
-static struct bscp *to_bscp(struct file *f)
-{
-	return container_of(f->private_data, struct bscp, misc);
-}
-
-static int bscp_up(struct bscp *b)
-{
-	u64 st;
-
-	writeq(1, b->r + P_CTRL);
-	return readq_poll_timeout(b->r + P_STATUS, st, st & ST_UP, 10, 100000);
-}
-
-static ssize_t bscp_rw(struct bscp *b, char __user *buf, size_t len, loff_t *off, bool wr)
-{
-	size_t n;
-	ssize_t ret = 0;
-	u64 v;
-
-	if ((*off & 7) || (len & 7))
-		return -EINVAL;
-	mutex_lock(&b->lock);
-	if (!(readq(b->r + P_STATUS) & ST_UP))
-		ret = -ENOLINK;
-	else
-		writeq(*off, b->r + P_WIN_ADDR);
-	for (n = 0; !ret && n < len; n += 8) {
-		if (wr) {
-			if (copy_from_user(&v, buf + n, 8))
-				ret = -EFAULT;
-			else
-				writeq(v, b->r + P_WIN_DATA);
-		} else {
-			v = readq(b->r + P_WIN_DATA);
-			if (copy_to_user(buf + n, &v, 8))
-				ret = -EFAULT;
-		}
-	}
-	mutex_unlock(&b->lock);
-	if (ret)
-		return ret;
-	*off += len;
-	return len;
-}
-
-static ssize_t bscp_read(struct file *f, char __user *buf, size_t len, loff_t *off)
-{
-	return bscp_rw(to_bscp(f), buf, len, off, false);
-}
-
-static ssize_t bscp_write(struct file *f, const char __user *buf, size_t len, loff_t *off)
-{
-	return bscp_rw(to_bscp(f), (char __user *)buf, len, off, true);
-}
-
-static int bscp_dma(struct bscp *b, const struct bsc_dma *d)
-{
-	int ret = 0;
-
-	if (!d->len || ((d->ep | d->hbm | d->len) & 7))
-		return -EINVAL;
-	mutex_lock(&b->lock);
-	if (!(readq(b->r + P_STATUS) & ST_UP)) {
-		ret = -ENOLINK;
-	} else if (readq(b->r + P_STATUS) & ST_BUSY) {
-		ret = -EBUSY;				/* one that timed out is still going */
-	} else {
-		reinit_completion(&b->done);
-		writeq(d->ep, b->r + P_DMA_EP);
-		writeq(d->hbm, b->r + P_DMA_HBM);
-		writeq(d->len, b->r + P_DMA_LEN);
-		writeq(d->to_hbm ? 1 : 2, b->r + P_DMA_GO);
-		/* not interruptible: the engine cannot be stopped half way */
-		if (!wait_for_completion_timeout(&b->done, 10 * HZ))
-			ret = -ETIMEDOUT;
-	}
-	mutex_unlock(&b->lock);
-	return ret;
-}
-
-static long bscp_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
-{
-	struct bscp *b = to_bscp(f);
-	void __user *up = (void __user *)arg;
-	struct bsc_link l = { };
-	struct bsc_dma d;
-	u64 v;
-	int ret;
-
-	switch (cmd) {
-	case BSC_IOC_LINK:
-		ret = bscp_up(b);
-		if (ret)
-			return ret;
-		v = readq(b->r + P_STATUS);
-		l.up = 1;
-		l.lanes = (v >> 8) & 0xff;
-		l.gen = (v >> 16) & 0xff;
-		return copy_to_user(up, &l, sizeof(l)) ? -EFAULT : 0;
-	case BSC_IOC_MBOX:
-		if (copy_from_user(&v, up, sizeof(v)))
-			return -EFAULT;
-		writeq(v, b->r + P_MBOX_OUT);
-		return 0;
-	case BSC_IOC_MBOXIN:
-		v = readq(b->r + P_MBOX_IN);
-		return copy_to_user(up, &v, sizeof(v)) ? -EFAULT : 0;
-	case BSC_IOC_DMA:
-		if (copy_from_user(&d, up, sizeof(d)))
-			return -EFAULT;
-		return bscp_dma(b, &d);
-	case BSC_IOC_PIRQS:
-		v = READ_ONCE(b->irqs);
-		return copy_to_user(up, &v, sizeof(v)) ? -EFAULT : 0;
-	}
-	return -ENOTTY;
-}
-
-static const struct file_operations bscp_fops = {
-	.read = bscp_read,
-	.write = bscp_write,
-	.unlocked_ioctl = bscp_ioctl,
-};
-
-static int bscp_probe(struct platform_device *pdev)
-{
-	struct device *dev = &pdev->dev;
-	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	struct bscp *b;
-	int irq, ret;
-
-	b = devm_kzalloc(dev, sizeof(*b), GFP_KERNEL);
-	if (!b || !res)
-		return -ENOMEM;
-	b->r = devm_ioremap_resource(dev, res);
-	if (IS_ERR(b->r))
-		return PTR_ERR(b->r);
-	mutex_init(&b->lock);
-	init_completion(&b->done);
-	irq = platform_get_irq(pdev, 0);
-	if (irq < 0)
-		return irq;
-	writeq(ST_DONE, b->r + P_STATUS);
-	ret = devm_request_irq(dev, irq, bscp_irq, 0, "bscpcie", b);
-	if (ret)
-		return ret;
-	writeq(1, b->r + P_IRQ_EN);
-	b->misc.minor = MISC_DYNAMIC_MINOR;
-	b->misc.name = "bscpcie";
-	b->misc.fops = &bscp_fops;
-	b->misc.parent = dev;
-	return misc_register(&b->misc);
-}
-
-static const struct of_device_id bscp_of[] = { { .compatible = "bcroner,supercompute-pcie" }, { } };
-static struct platform_driver bscp_driver = {
-	.probe = bscp_probe,
-	.driver = { .name = "bscpcie", .of_match_table = bscp_of, .suppress_bind_attrs = true },
-};
-builtin_platform_driver(bscp_driver);

@@ -12,7 +12,7 @@ the number of lanes `NL` (16 on the die; simulated at 2 and 4).
   `0x2000_0000 + (k << 20)`; its doorbells raise PLIC source `2 + k`; its
   workers' hart ids are `NL + 1 + 16k + w`.
 * **Unit memory**: the 8 MB unit RAM at `0x8000_0000` and the unit's HBM
-  partition at `0x1_0000_0000` (128 MB on the die, `UNIT_HBM_MB` in
+  partition at `0x1_0000_0000` (255 MB on the die, `UNIT_HBM_MB` in
   simulation, 64 by default). Page tables and code may live in either, and lanes
   cache both. A unit simulated on its own keeps the partition as behavioral
   memory, cached by the L1Ds like the RAM. On the die (`HBM_VIA_DIE`, or

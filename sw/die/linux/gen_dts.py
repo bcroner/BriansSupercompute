@@ -7,7 +7,7 @@ host cluster or the die controllers.
 The cluster has NH BriansRISCV harts, its own RAM at 0x8000_0000, a CLINT, a
 PLIC, a 16550 UART and a finisher (power off). The die's windows (HBM, unit
 control windows, die information) and, on the host, the PCIe root complex
-belong to the drivers of driver/bsc_die.c. The die controllers watch their
+belong to the drivers (driver/bsc_die.c, pcie_rc/brians_pcie_rc.c). The die controllers watch their
 units by polling, so their node has no interrupt. With INITRD_START the
 initramfs is loaded there by the testbench, beside the kernel (build-job.sh);
 without it, it is in the kernel image (build.sh).
@@ -45,8 +45,8 @@ for h in range(nh):
 irq = """
             interrupts = <2>;""" if name == "host" else ""
 pcie = """
-        pcie@20000000 {
-            compatible = "bcroner,supercompute-pcie";
+        pcie-rc@20000000 {
+            compatible = "bcroner,supercompute-pcie-rc";
             reg = <0x0 0x20000000 0x0 0x1000>;
             interrupts = <3>;
         };

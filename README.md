@@ -192,13 +192,11 @@ compute die. Each unit's 8 MB takes about 1.7 mm^2, about the same as a unit
 tile, so every unit's memory sits directly above it with short vertical links
 and no sharing.
 
-**Plus a private HBM partition:** the upper 32 GB of HBM is split into 256
-hardware-enforced partitions of 128 MB; the lower 32 GB is shared, the part the
-mega-lane caches serve (the instance, clause tables, results). Unit Linux sees
-its partition as a second, slower memory node (page cache, larger user data,
-worker datasets). (An earlier draft had 256 MB partitions, which would have
-taken all 64 GB and left nothing shared; 128 MB is the largest power of two
-that leaves half for sharing.)
+**Plus a private HBM partition:** HBM's 64 GB is split into a shared area for the
+clusters (256 MB: the instance, clause tables, results, which the mega-lane
+caches serve to every unit) and 256 hardware-enforced partitions, one per unit,
+of 255 MB each. Unit Linux sees its partition as a second, slower memory node
+(page cache, larger user data, worker datasets).
 
 As built ([`docs/die.md`](docs/die.md)): the unit's window at `0x1_0000_0000` is
 its own slice of the die's HBM, reached over the die port through its row's
@@ -229,7 +227,7 @@ boot one kernel image and one device tree.
 | `0x1000_0000` | 4 KB | host mailbox and virtual console |
 | `0x2000_0000 + (k << 20)` | 1 MB each | lane k: control registers, worker run/reset bits, pin map |
 | `0x8000_0000` | 8 MB | unit RAM (stacked SRAM) |
-| `0x1_0000_0000` | 128 MB | this unit's HBM partition |
+| `0x1_0000_0000` | 255 MB | this unit's HBM partition |
 
 Other units' RAM and the rest of HBM are not mapped; the only way out is the
 host mailbox and DMA set up by the host.
@@ -293,12 +291,12 @@ same 16 + 1 pattern used for lanes and units, one level up:
 | `0x1000_0000` | UART (16550-compatible) |
 | `0x2000_0000` | PCIe root-complex registers (host cluster) |
 | `0x8000_0000` | the cluster's own RAM |
-| `0x40_0000_0000` | HBM, 64 GB, straight (no mega-lane cache); from 32 GB up the units' partitions |
+| `0x40_0000_0000` | HBM, 64 GB, straight (no mega-lane cache); from 256 MB up the units' partitions |
 | `0x100_0000_0000 + (u << 32)` | unit u's control window: reset, RAM loading, mailbox, status |
 | `0x200_0000_0000` | the same, broadcast to every unit |
 | `0x300_0000_0000` | die information (unit, lane and hart counts) |
 
-Units reach the shared 32 GB of HBM through their mega-lane cache at
+Units reach the shared part of HBM through their mega-lane cache at
 `0x40_0000_0000` (not the partitions: the die refuses those) and their mailbox
 at `0x7F_0000_0000`. As built, with every register:
 [`docs/die.md`](docs/die.md).
@@ -390,7 +388,8 @@ console and network. A PCIe driver talks to the BriansArch package.
 As built ([`docs/die.md`](docs/die.md), `make die-linux`): the host and the die
 controllers each boot Linux 6.12 under OpenSBI from their own RAM, and the
 host's and die controllers' programs run as their `/init`. Two drivers
-([`sw/die/linux/driver`](sw/die/linux/driver)), interrupt driven through the
+([`sw/die/linux/driver`](sw/die/linux/driver),
+[`sw/die/linux/pcie_rc`](sw/die/linux/pcie_rc)), interrupt driven through the
 cluster's PLIC, do what this section asks: `/dev/bsc` loads, clocks, starts,
 stops and watches the units and carries their consoles both ways;
 `/dev/bscpcie` trains the link to BriansArch and runs its mailbox, memory window
@@ -432,9 +431,10 @@ activity.
 * Two packages, each with its own voltage regulators and 4 HBM3 stacks.
 * PCIe Gen6 x16 between them. This side is built
   ([`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv), `make pcie-test`): the root
-  complex's registers, a DMA engine on the mesh edge, and a Linux driver. The far
-  end is a model: BriansChip still needs a PCIe endpoint added. In silicon the
-  controller and PHY are vendor IP.
+  complex's registers, a DMA engine on the mesh edge, and a Linux driver
+  ([`sw/die/linux/pcie_rc`](sw/die/linux/pcie_rc), `make cluster-linux-pcie`).
+  The far end is a model here; the endpoint itself is built in BriansChip
+  (`rtl/chip/pcie_ep.sv`). In silicon the controller and PHY are vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -450,6 +450,8 @@ activity.
 5. PCIe Gen6 or a custom board link between the two packages?
 6. Worker floating point: soft-float only, or an offload path to the lane
    controller's FPU?
+7. ~~How big is a unit's HBM partition?~~ Decided: 255 MB, so that the clusters'
+   256 MB shared area fits in the same 64 GB (5.3).
 
 ## 11. Build plan
 
@@ -488,7 +490,7 @@ activity.
    as every unit's `mtime`, a handshake at each unit's mesh boundary; every unit
    starts gated and the host starts the ones it uses. `make cdc-test` tests the
    crossing alone, `make die-gals` runs the job with every second unit at half
-   the clock. HBM partitions (5.3): the upper 32 GB, 128 MB per unit, over the
+   the clock. HBM partitions (5.3): 255 MB per unit above a 256 MB shared area, over the
    mega-lanes, refused to every other unit by the die, visible to the host at
    their place in HBM (`make unit-test-hbm`, and every die run).
    The link to BriansArch (9): the root complex's registers, a DMA engine on the
@@ -498,7 +500,8 @@ activity.
    drivers and interrupts.
 
 Next: synthesis, for real area, power and timing figures in place of section
-8's estimates; a PCIe endpoint on BriansArch, in BriansChip's repo; the units'
+8's estimates; the board as two packages in one simulation (this root complex
+and BriansChip's endpoint are each tested against a model of the other); the units'
 own Linux images loaded by the host, with their network bridged; a full
 distribution on the host.
 

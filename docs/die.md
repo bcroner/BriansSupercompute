@@ -99,11 +99,20 @@ can still be read after it is held in reset.
 
 ## HBM partitions (spec 5.3)
 
-HBM from `PART_BASE` (32 GB) up is the units' private partitions: unit `u`'s is
-HBM bytes `[PART_BASE + u * PART_BYTES, + PART_BYTES)`, 128 MB on the die (so
-the 256 partitions fill the upper 32 GB, and the lower 32 GB is the shared part
-the mega-lane caches serve). In the unit's own map it is `0x1_0000_0000`, where
-its Linux uses it as memory and its lanes cache it (docs/unit.md).
+The bottom `HBM_SHARED_MB` of HBM is the clusters' shared area: the job of this
+document lives there, and every unit reads it through its mega-lane cache. What
+is left is divided equally between the units:
+
+```
+partition base  = HBM_SHARED_MB + unit * partition size        (PART_BASE + u * PART_BYTES)
+partition size  = (HBM_TOTAL_MB - HBM_SHARED_MB) / NUM_UNITS
+```
+
+On the die that is 64 GB, 256 MB shared and 256 units, so 255 MB per unit. In
+simulation it is 16 MB and 4 MB shared, so 3 MB per unit at four units. The die
+refuses to elaborate if the shared area leaves nothing or a partition is not
+whole lines. In the unit's own map the partition is `0x1_0000_0000`, where its
+Linux uses it as memory and its lanes cache it (docs/unit.md).
 
 * **Enforced in hardware.** A unit's die port reaches only the shared part and
   the unit's own partition; an access to another's (or an `ML_CLEAN`/`ML_FLUSH`
@@ -149,8 +158,6 @@ and results, all the controllers adding to shared counters with LR/SC and with
 AMOs, code run from the partition and rewritten there, and S mode with its page
 table there. It fails with the reservation rule or the instruction caches'
 invalidation taken out.
-
-In simulation `UNIT_HBM_MB` is 1, so the partitions are 1 MB each from 32 GB.
 
 ## Per-unit clocks (spec 5.5)
 
@@ -212,8 +219,7 @@ two clusters), so its traffic reaches HBM the way the clusters' does.
 `make pcie-test` tests it alone (training, the mailbox, the window, DMA both
 ways, no DMA while the link is down); the host brings the link up and checks
 it at the end of every die run. In silicon the controller and PHY are vendor
-IP and the endpoint is the other package, which has no endpoint yet (README
-section 9).
+IP and the endpoint is the other package (`rtl/chip/pcie_ep.sv` in BriansChip).
 
 The die port is uncached and one doubleword per access, one access at a time
 per unit or cluster. The controller waiting for it holds its bus grant; the
@@ -340,8 +346,12 @@ through its drivers, `sw/die/linux/driver/bsc_die.c`, built into the kernel
   memory windows (HBM, unit control, die information), uncached. On the host it
   is interrupt driven; the die controllers watch their units by polling, which is
   their assigned duty, and take no interrupt from it.
-* **`/dev/bscpcie`** (host): train the link, the mailbox, the endpoint's memory by
-  `pread` and `pwrite`, and DMA that sleeps until the engine's interrupt.
+* **`/dev/bscpcie`** (host; its own driver, `sw/die/linux/pcie_rc/brians_pcie_rc.c`):
+  train the link, the mailbox, the endpoint's memory by `pread` and `pwrite`, and
+  DMA that sleeps until the engine's interrupt. The driver trains the link and
+  checks the endpoint's mailbox when it probes, and has the same in sysfs for a
+  shell: `link`, `mbox`, `window`, `window_addr` and `dma`, under
+  `/sys/bus/platform/drivers/brians-pcie-rc/`.
 
 On the
 die controllers the coordinator forks a process per mega-lane and pins it to a
@@ -401,62 +411,6 @@ distribution on the host and StripperOS's micro profile on the die controllers;
 what boots here is the unit's slimmed kernel with the die program as `/init`,
 which is what fits a simulation.
 
-## Linux on the clusters (spec 6.1 and 6.2)
-
-Both clusters are the same module (`rtl/die/die_cluster.sv`) and both now carry
-what Linux needs: NH BriansRISCV harts with Sv39, RAM at `0x8000_0000` (32 MB
-for the host, 16 MB for the die controllers by default), a CLINT, a **PLIC** at
-`0x0C00_0000` with the console on source 1, and a 16550 at `0x1000_0000` with
-**console input** as well as output.
-
-`sw/die/linux/` builds the images, the same way `sw/unit/linux/` builds the
-unit's: OpenSBI with the kernel and its initramfs as payload, so a cluster boots
-from one binary at `0x8000_0000` with nothing else attached. Two profiles:
-
-| | harts | RAM | user space |
-|---|---|---|---|
-| `host` | 4 on the die | 32 MB | the BusyBox applets of a small distro base (spec 6.1) |
-| `dctrl` | 16 + 1 on the die | 16 MB | the StripperOS micro profile: what a controller needs to start, report and run its jobs (spec 6.2) |
-
-`sw/die/linux/gen_dts.py` writes the device tree for either. The die fabric
-windows (HBM, the unit control windows, the die information window, the PCIe
-root complex) are described as nodes but not given to Linux as memory, so user
-space can find and map them through `/dev/mem`, the way the unit's `lanerun`
-maps the lane registers.
-
-### Booting it
-
-```
-make cluster-linux          # the host profile on the cluster module alone
-make cluster-linux-dctrl    # the die-controller profile, on DCTRL_HARTS harts
-make die-linux              # the same image on the whole die
-```
-
-`cluster-linux` verilates `die_cluster` on its own and boots it: the kernel,
-user space, the PLIC and the console both ways, ending with a command typed at
-the shell and answered.
-
-| profile | harts | cycles to its shell | log |
-|---|---|---|---|
-| host | 1 (the simulated shape) | 53,540,373 | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
-| dctrl | 3 (one per mega-lane here, SMP) | 46,482,516 | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
-
-About ten minutes each here. The controller profile brings up its secondary
-harts on the way (`smp: Brought up 1 node, 3 CPUs`), which is the part of the
-boot the host profile at one hart does not exercise.
-
-Unlike the unit's build, the clusters' kernels use FLATMEM: a cluster's RAM is
-one contiguous region, so there is no 2 GB hole whose `struct page`s SPARSEMEM
-was there to avoid, and at 16 MB SPARSEMEM cannot even allocate its section map
--- the controller profile first panicked in `memblocks_present` asking for 16 MB
-on a 16 MB cluster.
-
-`die-linux` runs the same image on the whole die, which is the real thing but
-tens of hours of simulation: the die's units are evaluated every cycle even
-while they are held in reset, so the boot costs roughly as much per cycle as a
-getfactors run and needs a hundred times the cycles. The cluster is the same
-RTL in both, which is why the block-level boot is the one that is run.
-
 ### A shell on a cluster (`make cluster-linux`, `make cluster-linux-dctrl`)
 
 `sw/die/linux/build.sh` builds the other kind of image: the same kernel and
@@ -469,6 +423,16 @@ units' driver finds no units and says so), types a command on the console and
 waits for the answer. That covers the PLIC, the console both ways and, with three
 harts, SMP bring-up. `make die-linux-shell` boots the host's shell on the whole
 die, where both devices are there.
+
+`make cluster-linux-pcie` boots the host's shell on
+`rtl/die/cluster_with_pcie.sv`, the cluster and the link wired as the die wires
+them, and drives the link from the shell through sysfs: a word into the
+endpoint's memory, out to HBM by DMA, back again and read the same, each DMA
+with its interrupt
+([`die-host-cluster-pcie-boot.log`](logs/die-host-cluster-pcie-boot.log)).
+
+The command typed at the shell computes its marker (`echo CLUSTER-LINUX-$((21 * 2))`),
+so the console's echo of the typed line cannot pass for an answer.
 
 The clusters' kernels use FLATMEM, unlike the unit's: a cluster's RAM is one
 contiguous region, and at 16 MB SPARSEMEM cannot even allocate its section map.
@@ -483,8 +447,8 @@ contiguous region, and at 16 MB SPARSEMEM cannot even allocate its section map.
 * The units' network (virtio-net over the mailbox, spec 7.2 and 7.5) is not
   there. The units in a die run are bare metal; the unit's own Linux
   ([docs/unit.md](unit.md)) has not been booted on the die.
-* The far end of the link to BriansArch is a model: BriansArch has no PCIe
-  endpoint yet (README section 9).
+* The board has not been simulated as two packages: this die's root complex and
+  BriansChip's endpoint are each tested against a model of the other.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough

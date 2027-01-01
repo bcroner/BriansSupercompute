@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Device tree for a BriansSupercompute unit: NL + 1 controllers, 8 MB unit RAM
-and the unit's HBM partition (256 MB on the die).
+and the unit's HBM partition (255 MB on the die).
 
     gen_dts.py NL [HBM_MB] > unit.dts
 

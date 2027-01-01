@@ -9,7 +9,7 @@
 #
 # These are the shells; build-job.sh makes the images that run the getfactors job
 # from user space (make die-linux). Both kernels have the die's drivers
-# (driver/bsc_die.c).
+# (driver/bsc_die.c, pcie_rc/brians_pcie_rc.c).
 #
 # The two differ in how many harts they are built for, how much RAM they are
 # given and how much user space they carry: the host profile has the BusyBox
@@ -66,14 +66,29 @@ B="$W/busybox-$PROFILE"
 python3 "$HERE/gen_dts.py" "$PROFILE" "$NH" "$RAM_MB" > "$W/$PROFILE.dts"
 dtc -q -I dts -O dtb -o "$W/$PROFILE.dtb" "$W/$PROFILE.dts"
 
+# the PCIe root-complex driver, built into the kernel (spec section 9)
+cp "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+grep -q BRIANS_PCIE_RC "$W/linux/drivers/misc/Kconfig" || \
+    sed -i '/^endmenu/i \
+config BRIANS_PCIE_RC\
+\tbool "BriansSupercompute die PCIe root complex"\
+\tdepends on OF\
+\thelp\
+\t  The link to the BriansArch package on a BriansSupercompute board.' \
+    "$W/linux/drivers/misc/Kconfig"
+grep -q brians_pcie_rc "$W/linux/drivers/misc/Makefile" || \
+    printf 'obj-$(CONFIG_BRIANS_PCIE_RC)\t+= brians_pcie_rc.o\n' >> "$W/linux/drivers/misc/Makefile"
+
 # Kernel: the unit's defconfig, with this cluster's hart count and initramfs.
 # FLATMEM, unlike the unit's build: a cluster's RAM is one contiguous region,
 # so there is no 2 GB hole whose struct pages SPARSEMEM was there to avoid, and
 # at 16 MB SPARSEMEM cannot even allocate its section map (the controller
 # profile panicked in memblocks_present asking for 16 MB on a 16 MB cluster).
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
-cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$W/linux/drivers/misc/"
-grep -q bsc_die "$W/linux/drivers/misc/Makefile" || echo "obj-y += bsc_die.o" >> "$W/linux/drivers/misc/Makefile"
+cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+for o in bsc_die brians_pcie_rc; do
+    grep -q "+= $o.o" "$W/linux/drivers/misc/Makefile" || echo "obj-y += $o.o" >> "$W/linux/drivers/misc/Makefile"
+done
 mkdir -p "$W/kbuild-$PROFILE"
 cp "$UNIT_LINUX/brians_defconfig" "$W/kbuild-$PROFILE/.config"
 C="$W/linux/scripts/config --file $W/kbuild-$PROFILE/.config"
@@ -81,7 +96,8 @@ $C --set-str INITRAMFS_SOURCE "$W/initramfs-$PROFILE.list" -d INITRAMFS_COMPRESS
    -e INITRAMFS_COMPRESSION_GZIP -e RD_GZIP -d EFI -d RISCV_ISA_V -d DEBUG_KERNEL -d DEBUG_BUGVERBOSE \
    --set-val NR_CPUS "$NH" -e DEVMEM -d STRICT_DEVMEM \
    -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
-   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1
+   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1 \
+   -e BRIANS_PCIE_RC
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 

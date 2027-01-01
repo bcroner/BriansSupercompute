@@ -62,11 +62,6 @@ module brians_supercompute_die
 `else
     parameter int unsigned UNIT_LANES     = 2,
 `endif
-`ifdef DIE_UNIT_HBM_MB
-    parameter int unsigned UNIT_HBM_MB    = `DIE_UNIT_HBM_MB,
-`else
-    parameter int unsigned UNIT_HBM_MB    = 1,      // each unit's private HBM partition (128 on the die)
-`endif
     parameter int unsigned ROW_UNITS      = 16,
     parameter int unsigned HOST_HARTS     = 4,
     parameter int unsigned DCTRL_HARTS    = 17,
@@ -75,13 +70,13 @@ module brians_supercompute_die
     parameter logic [63:0] DCTRL_RAM_BYTES = 64'h0200_0000,
     parameter int unsigned ML_SLICE_LINES = 2048,   // 256 KB per unit, 4 MB per mega-lane
     parameter int unsigned HBM_LAT        = 24,
-    // Each unit's private HBM partition (spec 5.3): UNIT_HBM_MB of the die's HBM,
-    // from HBM_PART_BASE up: 256 partitions of 128 MB fill the upper 32 GB on the
-    // die, and the lower 32 GB is shared. The die refuses a unit any partition
-    // but its own.
-    parameter logic [63:0] HBM_PART_BASE  = 64'h8_0000_0000,
-    parameter int unsigned HBM_SIM_MB     = 16,      // simulation backs this much of the shared part
-    parameter int unsigned HBM_PSIM_MB    = (NUM_UNITS * UNIT_HBM_MB <= 256) ? NUM_UNITS * UNIT_HBM_MB : 16   // ... and of the partitions
+    // How HBM is divided (spec 5.3). The clusters' shared area is the bottom
+    // HBM_SHARED_MB: the job of docs/die.md lives there, and every unit can
+    // read it through its mega-lane cache. What is left is divided equally
+    // between the units, so on the die (64 GB, 256 MB shared, 256 units) each
+    // unit's partition is 255 MB. The die refuses a unit any partition but its own.
+    parameter int unsigned HBM_TOTAL_MB   = 16,     // the die's HBM capacity (65,536 on the die)
+    parameter int unsigned HBM_SHARED_MB  = 4       // the clusters' shared area (256 on the die)
 )(
     input  logic                  clk,
     input  logic                  rst_n,
@@ -127,10 +122,23 @@ module brians_supercompute_die
     localparam logic [63:0] INFO_WIN  = 64'h300_0000_0000;
     localparam logic [1:0]  OP_RD = 2'd0, OP_WR = 2'd1, OP_CLEAN = 2'd2, OP_FLUSH = 2'd3;
     localparam int unsigned RW = (NUM_UNITS < ROW_UNITS) ? NUM_UNITS : ROW_UNITS;
-    localparam logic [63:0] PART_BYTES = 64'(UNIT_HBM_MB) << 20;
-    localparam int unsigned PSH        = $clog2(PART_BYTES);
-    localparam logic [63:0] PART_END   = HBM_PART_BASE + 64'(NUM_UNITS) * PART_BYTES;
+    localparam logic [63:0] HBM_PART_BASE = 64'(HBM_SHARED_MB) << 20;
+    localparam logic [63:0] PART_BYTES    = ((64'(HBM_TOTAL_MB) - 64'(HBM_SHARED_MB)) << 20) / 64'(NUM_UNITS);
+    localparam logic [63:0] PART_END      = HBM_PART_BASE + 64'(NUM_UNITS) * PART_BYTES;
     localparam int unsigned UB         = (NUM_UNITS > 1) ? $clog2(NUM_UNITS) : 1;
+
+`ifndef SYNTHESIS
+    initial begin
+        if (HBM_SHARED_MB >= HBM_TOTAL_MB)
+            $error("HBM_SHARED_MB (%0d) leaves nothing for the units' partitions of HBM_TOTAL_MB (%0d)",
+                   HBM_SHARED_MB, HBM_TOTAL_MB);
+        if (PART_BYTES == 64'd0)
+            $error("%0d units do not fit in the %0d MB of HBM left after the shared area",
+                   NUM_UNITS, HBM_TOTAL_MB - HBM_SHARED_MB);
+        if (PART_BYTES[6:0] != 7'd0)
+            $error("a partition (%0d bytes) must be whole 128-byte lines", PART_BYTES);
+    end
+`endif
 
     // ---------------- per-unit control state ----------------
     logic [NUM_UNITS-1:0] run, exited, ld_en;
@@ -172,12 +180,16 @@ module brians_supercompute_die
     logic [NUM_UNITS-1:0] ur_rsp;
     logic [63:0]          ur_rdata [NUM_UNITS];
 
+    function automatic logic in_part(input logic [63:0] off, input int unsigned u);   // unit u's partition
+        return off >= HBM_PART_BASE + 64'(u) * PART_BYTES && off < HBM_PART_BASE + (64'(u) + 64'd1) * PART_BYTES;
+    endfunction
+
     // Which HBM offsets unit u may touch: the shared part and its own partition
     // (spec 5.3: hardware-enforced partitions). Anything else in the HBM window,
     // or an ML_CLEAN / ML_FLUSH of such an offset, is answered by the unit's
     // registers instead: it reads 0 and writes nothing, and is counted.
     function automatic logic hbm_allowed(input logic [63:0] off, input int unsigned u);
-        return off < HBM_PART_BASE || (off < PART_END && ((off - HBM_PART_BASE) >> PSH) == 64'(u));
+        return off < HBM_PART_BASE || in_part(off, u);
     endfunction
     function automatic logic ux_is_win(input logic [63:0] a);
         return a >= HBM_WIN && a < HBM_WIN + HBM_SIZE;
@@ -322,7 +334,7 @@ module brians_supercompute_die
                         found    = 1'b1;
                         pa_busy  <= 1'b1;
                         pa_cs    <= k;
-                        pa_u     <= UB'((cx_addr[k] - HBM_WIN - HBM_PART_BASE) >> PSH);
+                        for (int u = 0; u < NUM_UNITS; u++) if (in_part(cx_addr[k] - HBM_WIN, u)) pa_u <= UB'(u);
                         pa_addr  <= 36'(cx_addr[k] - HBM_WIN);
                         pa_we    <= cx_we[k];
                         pa_wdata <= cx_wdata[k];
@@ -597,7 +609,7 @@ module brians_supercompute_die
 
             unit #(
                 .NL          (UNIT_LANES),
-                .HBM_BYTES   (64'(UNIT_HBM_MB) << 20),
+                .HBM_BYTES   (PART_BYTES),
                 .MTIME_EXT   (1'b1),
                 // the partition is the die's HBM, through this row's mega-lane cache
                 .HBM_VIA_DIE   (1'b1),
@@ -649,9 +661,7 @@ module brians_supercompute_die
         .NEDGE      (NEDGE),
         .SLICE_LINES(ML_SLICE_LINES),
         .HBM_LAT    (HBM_LAT),
-        .HBM_SIM_MB (HBM_SIM_MB),
-        .HBM_PART_BASE(HBM_PART_BASE[35:0]),
-        .HBM_PSIM_MB(HBM_PSIM_MB)
+        .HBM_SIM_MB (HBM_TOTAL_MB)
     ) u_mesh (
         .clk            (clk),
         .rst_n          (rst_n),

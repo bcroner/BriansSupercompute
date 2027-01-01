@@ -19,6 +19,7 @@
 #   make cdc-test       the unit-to-mesh clock-domain crossing on its own
 #   make pcie-test      the board link to the BriansArch package on its own
 #   make die-linux      Linux on the host and die-controller clusters, driving the same run
+#   make cluster-linux-pcie  the host's shell driving the board link (spec 9)
 #   make cluster-linux  a shell on the host cluster by itself (cluster-linux-dctrl: the die
 #                       controllers'); die-linux-shell the host's on the whole die
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
@@ -267,7 +268,7 @@ die-lint:
 die-full:
 	@rm -rf obj_die_full
 	@verilator --cc --hierarchical -Wall -Wno-fatal -Wno-UNOPTFLAT -Wno-DECLFILENAME --Mdir obj_die_full $(CTRL_VFLAGS) \
-	  +define+UNIT_HIER_BLOCK +define+UNIT_LANES=16 +define+DIE_UNITS=256 +define+DIE_UNIT_HBM_MB=128 --top-module brians_supercompute_die $(DIE_RTL) > obj_die_full.log 2>&1 \
+	  +define+UNIT_HIER_BLOCK +define+UNIT_LANES=16 +define+DIE_UNITS=256 --top-module brians_supercompute_die $(DIE_RTL) > obj_die_full.log 2>&1 \
 	  || { grep -m20 "%Error" obj_die_full.log; exit 1; }
 	@grep -E "^%(Warning|Error)" obj_die_full.log | grep -E "rtl/(die|mesh|unit|lane|worker)/" ; test $$? -eq 1
 	@echo "die-full: 256-unit die (65,536 workers, 4,352 unit controllers, 17 die controllers, 4 host harts) verilates clean"
@@ -364,9 +365,31 @@ $(CLSIM): $(CTRL_RTL) rtl/die/die_cluster.sv tb/tb_cluster.cpp
 	  --top-module die_cluster $(CTRL_RTL) rtl/die/die_cluster.sv $(CURDIR)/tb/tb_cluster.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb" > obj_cluster.log 2>&1 || (grep -m20 -E "%Error|error" obj_cluster.log; false)
 
+# The host cluster with the board link attached, as the die attaches it
+# (rtl/die/cluster_with_pcie.sv), so the host's Linux can drive the root complex
+# through its driver (sw/die/linux/pcie_rc) without the rest of the die.
+PCSIM := obj_clusterpcie$(CLUSTER_HARTS)/Vcluster_with_pcie
+$(PCSIM): $(CTRL_RTL) rtl/die/die_cluster.sv rtl/die/pcie_link.sv \
+	  rtl/die/cluster_with_pcie.sv tb/tb_cluster.cpp
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style \
+	  --Mdir obj_clusterpcie$(CLUSTER_HARTS) $(CTRL_VFLAGS) -GNH=$(CLUSTER_HARTS) \
+	  -GRAM_BYTES=$$(( $(CLUSTER_RAM) * 1024 * 1024 )) --top-module cluster_with_pcie \
+	  $(CTRL_RTL) rtl/die/die_cluster.sv rtl/die/pcie_link.sv \
+	  rtl/die/cluster_with_pcie.sv $(CURDIR)/tb/tb_cluster.cpp \
+	  -CFLAGS "-O2 -std=c++17 -DWITH_PCIE -I$(CURDIR)/tb" > obj_clusterpcie.log 2>&1 \
+	  || (grep -m20 -E "%Error|error" obj_clusterpcie.log; false)
+
+# Boot it and drive the link from the shell: the driver trains it and checks the
+# endpoint's mailbox on probe, then sysfs writes a doubleword into the
+# endpoint's memory, DMAs it into HBM and DMAs it back.
+cluster-linux-pcie: $(HOST_IMG) $(PCSIM)
+	$(PCSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) '+input_after=# ' \
+	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x200 > window_addr; cat window; echo "512 0x40000 8 1" > dma; cat dma; echo 0 > window; echo "512 0x40000 8 2" > dma; echo 0x200 > window_addr; cat window; grep pcie-rc /proc/interrupts; echo PCIE-DRIVER-$$((21 * 2))\n' \
+	  '+pass_on=PCIE-DRIVER-42'
+
 cluster-linux: $(HOST_IMG) $(CLSIM)
 	$(CLSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=uname -a; nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+	  '+input_after=# ' '+input=uname -a; nproc; echo CLUSTER-LINUX-$$((21 * 2))\n' '+pass_on=CLUSTER-LINUX-42'
 
 # the die-controller cluster's own profile, on as many harts as the die
 # simulation gives it (one per mega-lane, plus the coordinator)
@@ -375,7 +398,7 @@ cluster-linux-dctrl:
 
 cluster-linux-dctrl-run: $(DCTRL_IMG) $(CLSIM)
 	$(CLSIM) +bin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=nproc; echo CLUSTER-LINUX-OK\n' '+pass_on=CLUSTER-LINUX-OK'
+	  '+input_after=# ' '+input=nproc; echo CLUSTER-LINUX-$$((21 * 2))\n' '+pass_on=CLUSTER-LINUX-42'
 
 # The host's shell on the whole die (2 units of 1 lane), with the units and the link
 # behind their drivers: 50 million cycles and more, a couple of hours.
@@ -384,7 +407,7 @@ die-linux-shell:
 
 die-linux-shell-run: $(HOST_IMG) $(DSIM)
 	$(DSIM) +host_bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
-	  '+input_after=# ' '+input=uname -a; ls /dev/bsc /dev/bscpcie && echo DIE-LINUX-OK\n' '+pass_on=DIE-LINUX-OK'
+	  '+input_after=# ' '+input=uname -a; ls /dev/bsc /dev/bscpcie && echo DIE-LINUX-$$((21 * 2))\n' '+pass_on=DIE-LINUX-42'
 
 # Linux on the host and die-controller clusters (spec 6.1, 7.5; docs/die.md):
 # both boot Linux 6.12 under OpenSBI from their own 32 MB, and their /init is

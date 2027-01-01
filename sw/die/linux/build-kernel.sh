@@ -16,8 +16,10 @@ W=$(mkdir -p "${1:-$ROOT/build/die-linux}" && cd "${1:-$ROOT/build/die-linux}" &
 J=$(nproc)
 X=riscv64-linux-gnu-
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
-cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$W/linux/drivers/misc/"
-grep -q bsc_die "$W/linux/drivers/misc/Makefile" || echo "obj-y += bsc_die.o" >> "$W/linux/drivers/misc/Makefile"
+cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+for o in bsc_die brians_pcie_rc; do
+    grep -q "+= $o.o" "$W/linux/drivers/misc/Makefile" || echo "obj-y += $o.o" >> "$W/linux/drivers/misc/Makefile"
+done
 mkdir -p "$W/kbuild"
 cp "$ROOT/sw/unit/linux/brians_defconfig" "$W/kbuild/.config"
 C="$W/linux/scripts/config --file $W/kbuild/.config"
