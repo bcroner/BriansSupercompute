@@ -1,0 +1,13 @@
+{
+ "cells": 8357,
+ "area_um2": 916.3,
+ "nand2_eq": 15711,
+ "transistors": 62845,
+ "flops": 924,
+ "unmapped": {},
+ "boxes": {},
+ "sram_bits": 0,
+ "srams": [],
+ "frontend": "sv2v",
+ "critical_path_ps": 479.37
+}

@@ -423,14 +423,15 @@ are about 0.8-2.0 mm^2 each.
 **Measured** ([`docs/synthesis.md`](docs/synthesis.md), `make synth`: Yosys to
 the open ASAP7 cell library, transistors at 4 per NAND2 equivalent). The worker
 is 0.32 million transistors, the bottom of its range, so the 65,536 workers are
-21.0 billion. The controller as the die builds it is 7.0 million without its
-issue queue, above its range, and 3.78 million of that is a physical register
-file still sized for BriansRISCV's ten-wide core (384 registers, 14 read ports);
-sized for the two-wide controller it is 0.54 million, which would bring the
-controller to about 3.8 million and the 4,352 unit controllers from 30.6 to 16.5
-billion. That change is not made yet. The lane's, unit's and mesh's own logic
-and the issue queue are not measured (the tools ran out of memory or could not
-read them), so the table above stands for those rows.
+21.0 billion. The controller is 4.0 million without its issue queue, so the
+4,352 unit controllers are 17.5 billion. It was 7.0 million when first
+measured: its physical register file was still sized for BriansRISCV's ten-wide
+core, 384 registers under a reorder buffer of 32. At 96 (`BRV_PREGS`) every run
+takes exactly the cycles it took before and the die has 13 billion fewer
+transistors. Two ALU pipes instead of six would save 3.4 billion more at 6%
+more cycles to boot Linux; that is measured and not taken. The lane's, unit's
+and mesh's own logic and the issue queue are not measured (the tools ran out
+of memory or could not read them), so the table above stands for those rows.
 
 **Power:** at the B200-derived rate in BriansChip's [ESTIMATES.md](https://github.com/bcroner/BriansChip/blob/main/docs/ESTIMATES.md) (about 4.8 W per billion
 transistors at full load in N4P), the compute die would be 200-430 W at full
@@ -524,9 +525,9 @@ Synthesis (8, `make synth`): the worker, the controller's blocks but its
 issue queue, and the die's small blocks are measured; see docs/synthesis.md for
 what is not and why.
 
-Next: the controller's register file sized for its two-wide core (14 billion
-transistors, by the measurement above); the blocks synthesis could not reach,
-and power, which needs switching activity; the units'
+Next: the blocks synthesis could not reach, and power, which needs switching
+activity; whether the controllers keep six ALU pipes (3.4 billion transistors
+against 6% of their speed); the units'
 own Linux images loaded by the host, with their network bridged; a full
 distribution on the host.
 

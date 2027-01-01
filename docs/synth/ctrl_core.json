@@ -6,6 +6,8 @@
  "flops": 0,
  "unmapped": {},
  "boxes": {
+  "$paramod$9cafca723a26299824cfb2f7b5ff3d13828a469a": 1,
+  "$paramod$c81c3be32601243dd65cb69a5946a942304c5b63": 1,
   "decode_10wide": 1,
   "exec_21pipe_engine": 1,
   "fetch_10wide": 1,
