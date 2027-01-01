@@ -7,7 +7,10 @@ and the unit's HBM partition (255 MB on the die).
 Linux gets both as memory: the kernel image sits in the 8 MB, and memblock
 allocates top-down, so most of what the kernel and user space allocate lands
 in HBM. The top 64 KB of HBM is reserved (no-map) for lane jobs; user space
-reaches it and the lane registers through /dev/mem.
+reaches it and the lane registers through /dev/mem. The 128 KB below that is
+reserved for the unit's network rings, which the unit and the host both reach
+through the die (the bscnet node: the unit's die registers, the die's HBM
+window, and the die's interrupt, PLIC source 30).
 
 threads-max: the kernel sizes it from RAM; in 8 MB alone it came to about 30,
 fewer than the kernel threads of three CPUs. It is set on the command line.
@@ -19,6 +22,7 @@ import sys
 nl = int(sys.argv[1]) if len(sys.argv) > 1 else 2
 hbm = (int(sys.argv[2]) if len(sys.argv) > 2 else 256) << 20
 job = 0x100000000 + hbm - 0x10000
+net = job - 0x20000          # the network's rings (sw/die/linux/driver/bscnet.h), below the lane jobs
 nh = nl + 1
 cpus, clint, plic = [], [], []
 for h in range(nh):
@@ -84,6 +88,10 @@ print(f"""/dts-v1/;
             reg = <0x{job >> 32:x} 0x{job & 0xffffffff:08x} 0x0 0x10000>;
             no-map;
         }};
+        net_rings: net-rings@{net:x} {{
+            reg = <0x{net >> 32:x} 0x{net & 0xffffffff:08x} 0x0 0x20000>;
+            no-map;
+        }};
     }};
 
     soc {{
@@ -120,5 +128,13 @@ print(f"""/dts-v1/;
         }};
 
 {lanes}
+
+        bscnet@7f00000000 {{
+            compatible = "bcroner,supercompute-unit-net";
+            reg = <0x7f 0x00000000 0x0 0x1000>, <0x40 0x00000000 0x3f 0x00000000>;
+            reg-names = "regs", "hbm";
+            interrupt-parent = <&plic>;
+            interrupts = <30>;
+        }};
     }};
 }};""")

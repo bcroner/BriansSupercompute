@@ -53,12 +53,20 @@ if [ ! -f "$W/busybox-$PROFILE/busybox" ]; then
 fi
 B="$W/busybox-$PROFILE"
 
+# bsc, the units from the shell (bsc.c), and, for the host, a unit's Linux to
+# give them: UNIT_FW, the fw_payload.bin of sw/unit/linux/build.sh, as /lib/unit.bin
+(cd "$HERE" && ${X}gcc -O2 -static -Wall bsc.c -o "$W/bsc" && ${X}strip "$W/bsc")
+UNITFW=""
+[ "$PROFILE" = host ] && [ -n "$UNIT_FW" ] && UNITFW="file /lib/unit.bin $UNIT_FW 0644 0 0"
+
 # initramfs: the shell, and an init that says which cluster this is
 {
     printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "dir /proc 0755 0 0" \
         "dir /sys 0755 0 0" "dir /tmp 1777 0 0" "dir /root 0700 0 0" "dir /bin 0755 0 0" \
         "dir /sbin 0755 0 0" "dir /usr 0755 0 0" "dir /usr/bin 0755 0 0" "dir /usr/sbin 0755 0 0" \
-        "file /bin/busybox $B/busybox 0755 0 0" "file /init $HERE/init-$PROFILE.sh 0755 0 0"
+        "file /bin/busybox $B/busybox 0755 0 0" "file /init $HERE/init-$PROFILE.sh 0755 0 0" \
+        "file /bin/bsc $W/bsc 0755 0 0" "dir /lib 0755 0 0"
+    [ -n "$UNITFW" ] && echo "$UNITFW"
     sed 's|^\(.*\)$|slink \1 /bin/busybox 0777 0 0|' "$B/busybox.links" | grep -v "^slink /bin/busybox "
 } > "$W/initramfs-$PROFILE.list"
 
@@ -85,10 +93,15 @@ grep -q brians_pcie_rc "$W/linux/drivers/misc/Makefile" || \
 # at 16 MB SPARSEMEM cannot even allocate its section map (the controller
 # profile panicked in memblocks_present asking for 16 MB on a 16 MB cluster).
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
-cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$HERE/driver/bscnet.h" "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
 for o in bsc_die brians_pcie_rc; do
     grep -q "+= $o.o" "$W/linux/drivers/misc/Makefile" || echo "obj-y += $o.o" >> "$W/linux/drivers/misc/Makefile"
 done
+# The host has a network: an Ethernet device per unit (bsc_die.c), and a bridge
+# to join them (spec 7.5). The die controllers have none.
+NETCFG=""
+[ "$PROFILE" = host ] && NETCFG="-e NET -e INET -e PACKET -e NETDEVICES -e BRIDGE -d IPV6 -d WIRELESS -d WLAN -d ETHERNET \
+   -d NETFILTER -d XFRM_USER -d INET_DIAG -d IP_PNP -d NET_SCHED -d ETHTOOL_NETLINK -d NET_CORE -d BRIDGE_IGMP_SNOOPING"
 mkdir -p "$W/kbuild-$PROFILE"
 cp "$UNIT_LINUX/brians_defconfig" "$W/kbuild-$PROFILE/.config"
 C="$W/linux/scripts/config --file $W/kbuild-$PROFILE/.config"
@@ -97,7 +110,7 @@ $C --set-str INITRAMFS_SOURCE "$W/initramfs-$PROFILE.list" -d INITRAMFS_COMPRESS
    --set-val NR_CPUS "$NH" -e DEVMEM -d STRICT_DEVMEM \
    -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
    --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1 \
-   -e BRIANS_PCIE_RC
+   -e BRIANS_PCIE_RC $NETCFG
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 

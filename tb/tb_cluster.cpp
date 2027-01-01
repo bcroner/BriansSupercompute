@@ -35,6 +35,10 @@ int main(int argc, char** argv) {
     uint64_t maxcycles = 2000000000;
     std::string input, input_after, pass_on;
     bool quiet = false;
+    constexpr uint64_t HBM_WINDOW = 0x4000000000ull;    // die HBM, from a cluster
+    std::vector<uint8_t> hbm_img;
+    uint64_t hbm_off = 0, hbm_reads = 0;
+    std::map<uint64_t, uint64_t> hbm_wr;
     std::vector<std::pair<std::string, uint64_t>> bins;
 
     auto unescape = [](const std::string& v) {
@@ -59,6 +63,19 @@ int main(int argc, char** argv) {
         else if (a.rfind("+input_after=", 0) == 0) input_after = unescape(a.substr(13));
         else if (a.rfind("+pass_on=", 0) == 0) pass_on = unescape(a.substr(9));
         else if (a == "+quiet") quiet = true;
+        else if (a.rfind("+hbm_bin=", 0) == 0) {
+            // FILE@OFFSET: the file is in die HBM at that offset (the host's root
+            // file system, make cluster-distro); the die port's HBM window then
+            // reads it, and writes go to a copy kept here
+            std::string v = a.substr(9);
+            size_t at = v.rfind('@');
+            hbm_off = at == std::string::npos ? 0 : strtoull(v.c_str() + at + 1, nullptr, 0);
+            std::ifstream f(v.substr(0, at), std::ios::binary);
+            if (!f) { std::printf("cannot read %s\n", v.substr(0, at).c_str()); return 1; }
+            hbm_img.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            hbm_img.resize((hbm_img.size() + 7) & ~size_t(7));
+            std::printf("tb-cluster: %zu KB in die HBM at 0x%llx\n", hbm_img.size() >> 10, (unsigned long long)hbm_off);
+        }
     }
     if (bins.empty()) { std::printf("give +bin=FILE@ADDR\n"); return 2; }
 
@@ -114,9 +131,25 @@ int main(int argc, char** argv) {
                 line.clear();
             } else line += c;
         }
-        // the die port: answer with zeros, one cycle later
+        // the die port: die HBM if there is an image in it (+hbm_bin), zeros otherwise
         t->ext_ready_i = t->ext_req_o;
         t->ext_rdata_i = 0;
+        if (t->ext_req_o && !hbm_img.empty() && t->ext_addr_o >= HBM_WINDOW) {
+            const uint64_t a = (t->ext_addr_o - HBM_WINDOW) & ~7ull;
+            uint64_t v = 0;
+            auto w = hbm_wr.find(a);
+            if (w != hbm_wr.end()) v = w->second;
+            else if (a >= hbm_off && a - hbm_off + 8 <= hbm_img.size()) std::memcpy(&v, &hbm_img[a - hbm_off], 8);
+            if (t->ext_we_o) {
+                for (int b = 0; b < 8; b++)
+                    if ((t->ext_wmask_o >> b) & 1)
+                        v = (v & ~(0xFFull << (8 * b))) | (t->ext_wdata_o & (0xFFull << (8 * b)));
+                hbm_wr[a] = v;
+            } else {
+                hbm_reads++;
+            }
+            t->ext_rdata_i = v;
+        }
 #ifdef WITH_PCIE
         // the link's DMA engine, against a memory standing in for die HBM
         if (t->dma_req_o && !t->dma_rsp_i) {
@@ -140,6 +173,9 @@ int main(int argc, char** argv) {
     }
     if (!line.empty() && !quiet) std::printf("%s\n", line.c_str());
 
+    if (!hbm_img.empty())
+        std::printf("tb-cluster: %llu doublewords read from die HBM, %zu written\n",
+                    (unsigned long long)hbm_reads, hbm_wr.size());
     std::printf("tb-cluster: %llu cycles, %zu bytes of console output%s\n", (unsigned long long)cyc,
                 out.size(), exited ? " (the program exited)" : "");
 #ifdef WITH_PCIE

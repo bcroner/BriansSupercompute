@@ -17,7 +17,9 @@
 //     0x40_0000_0000 + a      die HBM byte a, through the mega-lane cache: the shared part
 //                             (a < HBM_PART_BASE) and the unit's own partition; any other
 //                             unit's partition is refused (reads 0, writes nothing)
-//     0x7F_0000_0000 + 0x00   MBOX_IN    (read: the word the clusters left for the unit)
+//     0x7F_0000_0000 + 0x00   MBOX_IN    (read: the word the clusters left for the unit; a
+//                             cluster's write raises the unit's PLIC source 30 until
+//                             the unit reads it)
 //                    + 0x08   MBOX_OUT   (write: a word for the clusters)
 //                    + 0x10   ML_CLEAN   (write an HBM offset: write that line back)
 //                    + 0x18   ML_FLUSH   (write an HBM offset: write back and drop it)
@@ -75,8 +77,24 @@ module brians_supercompute_die
     // read it through its mega-lane cache. What is left is divided equally
     // between the units, so on the die (64 GB, 256 MB shared, 256 units) each
     // unit's partition is 255 MB. The die refuses a unit any partition but its own.
+`ifdef DIE_HBM_MB
+    parameter int unsigned HBM_TOTAL_MB   = `DIE_HBM_MB,
+`else
     parameter int unsigned HBM_TOTAL_MB   = 16,     // the die's HBM capacity (65,536 on the die)
+`endif
     parameter int unsigned HBM_SHARED_MB  = 4,      // the clusters' shared area (256 on the die)
+    // Where a unit's Linux keeps the memory of its partition. 1, the die: in HBM,
+    // through its mega-lane cache, one doubleword per access. 0 is for simulation
+    // only: each unit holds a private copy of that much memory inside itself, so
+    // its Linux boots in a tenth of the cycles (docs/unit.md). The partition in
+    // HBM is still there and still reached through the die port's HBM window,
+    // which is where the unit's network rings are, so the network runs the same
+    // either way (make die-net-linux).
+`ifdef DIE_UNIT_HBM_LOCAL
+    parameter bit          UNIT_HBM_VIA_DIE = 1'b0,
+`else
+    parameter bit          UNIT_HBM_VIA_DIE = 1'b1,
+`endif
     // The board link's endpoint (spec 9): 0 = the model inside pcie_link, for
     // this die on its own; 1 = the other package, on the pcie_lnk_* pins.
     parameter bit          PCIE_EXT_EP    = 1'b0,
@@ -159,6 +177,7 @@ module brians_supercompute_die
     logic [63:0]          ld_data   [NUM_UNITS];
     logic [63:0]          mbox_to   [NUM_UNITS];
     logic [63:0]          mbox_from [NUM_UNITS];
+    logic [NUM_UNITS-1:0] mbox_pend;               // MBOX_TO written, not yet read by the unit: its interrupt
     logic [63:0]          exit_val  [NUM_UNITS];
     logic [NUM_UNITS-1:0] u_exit_valid;
     logic [63:0]          u_exit_val [NUM_UNITS];
@@ -488,6 +507,7 @@ module brians_supercompute_die
                     ld_data[gu]   <= '0;
                     mbox_to[gu]   <= '0;
                     mbox_from[gu] <= '0;
+                    mbox_pend[gu] <= 1'b0;
                     clkdiv[gu]    <= 8'd0;
                     clkgate[gu]   <= 1'b1;               // every unit starts with its clock stopped (README 7.3)
                     exit_val[gu]  <= '0;
@@ -518,6 +538,7 @@ module brians_supercompute_die
                             default: ;
                         endcase
                     end
+                    if (!run[gu]) mbox_pend[gu] <= 1'b0;       // nothing is pending for a unit in reset
                     if (u_exit_valid[gu] && run[gu]) begin
                         exited[gu]   <= 1'b1;
                         exit_val[gu] <= u_exit_val[gu];
@@ -532,6 +553,7 @@ module brians_supercompute_die
                             end
                             ur_rdata[gu] <= '0;
                         end else begin
+                            if (uoff == 64'h00) mbox_pend[gu] <= 1'b0;     // the unit has it
                             case (uoff)
                                 64'h00:  ur_rdata[gu] <= mbox_to[gu];
                                 64'h08:  ur_rdata[gu] <= mbox_from[gu];
@@ -547,6 +569,10 @@ module brians_supercompute_die
                             endcase
                         end
                     end
+                    // a cluster's word for the unit: its interrupt, until the unit reads
+                    // MBOX_IN (last, so a word written as the unit reads the one before it
+                    // still interrupts)
+                    if (mine && cw_off == 32'h18 && run[gu]) mbox_pend[gu] <= 1'b1;
                 end
             end
         end
@@ -633,7 +659,7 @@ module brians_supercompute_die
                 .HBM_BYTES   (PART_BYTES),
                 .MTIME_EXT   (1'b1),
                 // the partition is the die's HBM, through this row's mega-lane cache
-                .HBM_VIA_DIE   (1'b1),
+                .HBM_VIA_DIE   (UNIT_HBM_VIA_DIE),
                 .HBM_PART_BASE (HBM_PART_BASE)
             ) u_unit (
                 .clk             (uclk[u]),
@@ -670,6 +696,7 @@ module brians_supercompute_die
                 .ext_ready_i     (ex_ready),
                 .ext_rdata_i     (ex_rdata),
                 .ext_lane_o      (ex_lane_unused),
+                .ext_irq_i       (mbox_pend[u]),
                 .dbg_die_o       (ex_dbg_unused)
             );
         end

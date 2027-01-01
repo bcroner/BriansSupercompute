@@ -29,7 +29,9 @@ the number of lanes `NL` (16 on the die; simulated at 2 and 4).
   software invalidates a lane (CMD 4) before giving it new data and cleans it
   (CMD 2) before reading its results.
 * CLINT `0x0200_0000` (mtime also drives every lane), PLIC `0x0C00_0000`,
-  16550 UART `0x1000_0000`.
+  16550 UART `0x1000_0000`. PLIC source 1 is the UART, `2 + k` lane k, and 30 the
+  die: a cluster has written this unit's mailbox (its network's doorbell,
+  [`die.md`](die.md)); it is 0 on a unit by itself.
 * **Die port**: `0x40_0000_0000` and up leaves the unit (`ext_*` ports): the
   die's HBM through the mega-lane cache, the unit's mailbox and mega-lane
   clean/flush ([`die.md`](die.md)). Uncached, one doubleword at a time; the

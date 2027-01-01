@@ -51,6 +51,8 @@ jobs:
         run: make die-getfactors
       - name: The same with every second unit on half the clock (per-unit clocks)
         run: make die-gals
+      - name: The units' network on the die, bare metal - rings in HBM, the unit woken by the die's interrupt
+        run: make die-net
 
   # The board as two packages (spec 9): this die's host cluster and root complex
   # against BriansChip's own RTL, cloned from its repository and verilated by its
