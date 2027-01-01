@@ -138,7 +138,7 @@ lane-random: $(LSIM)
 # ---------------------------------------------------------------- unit (step 4)
 UNIT_LANES ?= 2
 UNIT_HBM_MB ?= 64
-CTRL_VFLAGS ?= +define+BRV_WIDTH=2 +define+BRV_ROB=32 +define+BRV_PREGS=96
+CTRL_VFLAGS ?= +define+BRV_WIDTH=2 +define+BRV_ROB=32 +define+BRV_PREGS=96 +define+BRV_ALU=2
 CTRL_RTL := rtl/controller/pkg/riscv_mclass_pkg.sv \
        rtl/controller/frontend/tage_predictor.sv rtl/controller/frontend/fetch_10wide.sv rtl/controller/frontend/decode_10wide.sv \
        rtl/controller/backend/rename_10wide.sv rtl/controller/backend/issue_queue.sv rtl/controller/backend/phys_regfile.sv \
