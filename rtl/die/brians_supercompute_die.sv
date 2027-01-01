@@ -76,7 +76,11 @@ module brians_supercompute_die
     // between the units, so on the die (64 GB, 256 MB shared, 256 units) each
     // unit's partition is 255 MB. The die refuses a unit any partition but its own.
     parameter int unsigned HBM_TOTAL_MB   = 16,     // the die's HBM capacity (65,536 on the die)
-    parameter int unsigned HBM_SHARED_MB  = 4       // the clusters' shared area (256 on the die)
+    parameter int unsigned HBM_SHARED_MB  = 4,      // the clusters' shared area (256 on the die)
+    // The board link's endpoint (spec 9): 0 = the model inside pcie_link, for
+    // this die on its own; 1 = the other package, on the pcie_lnk_* pins.
+    parameter bit          PCIE_EXT_EP    = 1'b0,
+    parameter logic [31:0] PCIE_EP_REG_BASE = 32'h1000_0000
 )(
     input  logic                  clk,
     input  logic                  rst_n,
@@ -105,6 +109,15 @@ module brians_supercompute_die
     output logic [7:0]            unit_uart_data_o [NUM_UNITS],
     output logic [NUM_UNITS-1:0]  unit_running_o,
     output logic [NUM_UNITS-1:0]  unit_exited_o,
+    // the board link's pins, to the BriansArch package's endpoint (PCIE_EXT_EP)
+    output logic                  pcie_lnk_req_o,
+    output logic                  pcie_lnk_we_o,
+    output logic [31:0]           pcie_lnk_addr_o,
+    output logic [63:0]           pcie_lnk_wdata_o,
+    output logic [7:0]            pcie_lnk_wmask_o,
+    input  logic                  pcie_lnk_ready_i,
+    input  logic [63:0]           pcie_lnk_rdata_i,
+    output logic                  pcie_lnk_up_o,
     // telemetry
     output logic [63:0]           ml_hits_o,
     output logic [63:0]           ml_misses_o,
@@ -291,7 +304,15 @@ module brians_supercompute_die
     end
 
     logic pcie_irq;
-    pcie_link u_pcie (
+    pcie_link #(.EXT_EP(PCIE_EXT_EP), .EP_REG_BASE(PCIE_EP_REG_BASE)) u_pcie (
+        .lnk_req_o   (pcie_lnk_req_o),
+        .lnk_we_o    (pcie_lnk_we_o),
+        .lnk_addr_o  (pcie_lnk_addr_o),
+        .lnk_wdata_o (pcie_lnk_wdata_o),
+        .lnk_wmask_o (pcie_lnk_wmask_o),
+        .lnk_ready_i (pcie_lnk_ready_i),
+        .lnk_rdata_i (pcie_lnk_rdata_i),
+        .lnk_up_o    (pcie_lnk_up_o),
         .clk         (clk),
         .rst_n       (rst_n),
         .reg_req_i   (pcie_reg_req),
