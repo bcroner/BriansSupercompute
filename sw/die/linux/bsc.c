@@ -10,6 +10,7 @@
 //   bsc status UNIT
 //   bsc net UNIT                  make bsc<UNIT>, the host's end of that unit's network
 //   bsc console                   print what units print, a line at a time, as "unitN: ..."
+//   bsc type UNIT TEXT            type TEXT and a newline on a unit's console
 //   bsc boot UNIT FILE            clock, load, net, start: a unit's Linux from the host
 //
 // A unit's clock comes first: its RAM is loaded on its own clock, and a unit
@@ -52,7 +53,7 @@ static void do_start(unsigned u, unsigned long long mbox) {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, 0, _IOLBF, 0);
-    if (argc < 2) { fprintf(stderr, "bsc info|clock|load|start|stop|status|net|console|boot ...\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "bsc info|clock|load|start|stop|status|net|console|type|boot ...\n"); return 2; }
     fd = open("/dev/bsc", O_RDWR);
     need(fd >= 0, "/dev/bsc");
     const char* c = argv[1];
@@ -84,6 +85,14 @@ int main(int argc, char** argv) {
         do_net(u);
         do_start(u, 0);
         printf("bsc: unit %u started\n", u);
+    } else if (!strcmp(c, "type") && argc >= 4) {
+        unsigned u = unit_arg(argv[2]);
+        for (const char* p = argv[3]; ; p++) {
+            struct bsc_putc pc = {u, (unsigned)(*p ? *p : '\n')};
+            need(ioctl(fd, BSC_IOC_PUTC, &pc) == 0, "bsc: type");
+            usleep(20000);                  // the unit's UART takes them one at a time
+            if (!*p) break;
+        }
     } else if (!strcmp(c, "console")) {
         static char line[256][200];
         static unsigned char n[256];

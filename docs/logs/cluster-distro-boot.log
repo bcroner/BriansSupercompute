@@ -1,0 +1,188 @@
+  +maxcycles=4000000000 '+input_after=# ' \
+tb-cluster: 71272 KB in die HBM at 0x1000000
+tb-cluster: 7807 KB at 0x80000000
+
+OpenSBI v1.6
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : BriansSupercompute die, host cluster, 1 harts
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : ---
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 325 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 69 KB
+Firmware Heap Offset        : 0x48000
+Firmware Heap Size          : 37 KB (total), 2 KB (reserved), 11 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
+Runtime SBI Version         : 2.0
+Standard SBI Extensions     : ipi,pmu,srst,hsm,rfnc,time,base,legacy,dbcn
+Experimental SBI Extensions : sse,fwft
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region01            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region02            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region03            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+Domain0 Region04            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+Domain0 Region05            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x000000008fff0000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.10
+Boot HART Base ISA          : rv64imafdc
+Boot HART ISA Extensions    : zicntr
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 0 (0x00000000)
+Boot HART Debug Triggers    : 0 triggers
+Boot HART MIDELEG           : 0x0000000000000222
+Boot HART MEDELEG           : 0x000000000000b109
+[    0.000000] Linux version 6.12.0-dirty (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #4 SMP Fri Jan  1 12:53:37 PST 2027
+[    0.000000] Machine model: BriansSupercompute die, host cluster, 1 harts
+[    0.000000] SBI specification v2.0 detected
+[    0.000000] SBI implementation ID=0x1 Version=0x10006
+[    0.000000] SBI TIME extension detected
+[    0.000000] SBI IPI extension detected
+[    0.000000] SBI RFENCE extension detected
+[    0.000000] SBI SRST extension detected
+[    0.000000] SBI DBCN extension detected
+[    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
+[    0.000000] printk: legacy bootconsole [sbi0] enabled
+[    0.000000] OF: reserved mem: 0x0000000080000000..0x000000008003ffff (256 KiB) nomap non-reusable mmode_resv1@80000000
+[    0.000000] OF: reserved mem: 0x0000000080040000..0x000000008005ffff (128 KiB) nomap non-reusable mmode_resv0@80040000
+[    0.000000] Zone ranges:
+[    0.000000]   DMA32    [mem 0x0000000080000000-0x000000008fffffff]
+[    0.000000]   Normal   empty
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
+[    0.000000]   node   0: [mem 0x0000000080060000-0x000000008fffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x000000008fffffff]
+[    0.000000] SBI HSM extension detected
+[    0.000000] riscv: base ISA extensions acdfim
+[    0.000000] riscv: ELF capabilities acdfim
+[    0.000000] percpu: Embedded 19 pages/cpu s37784 r8192 d31848 u77824
+[    0.000000] Kernel command line: console=ttyS0 earlycon=sbi swiotlb=noforce root=/dev/pmem0 ro rootfstype=squashfs rootwait init=/sbin/init-sim
+[    0.000000] Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 65536
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] rcu: Hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=4 to nr_cpu_ids=1.
+[    0.000000] 	Tracing variant of Tasks RCU enabled.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1
+[    0.000000] RCU Tasks Trace: Setting shift to 0 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=1.
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] riscv-intc: 64 local interrupts mapped
+[    0.000000] riscv: providing IPIs using SBI IPI extension
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
+[    0.000053] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+[    0.004158] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.006777] pid_max: default: 32768 minimum: 301
+[    0.014858] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.017076] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.125564] ASID allocator disabled (0 bits)
+[    0.135862] rcu: Hierarchical SRCU implementation.
+[    0.136944] rcu: 	Max phase no-delay instances is 1000.
+[    0.168860] smp: Bringing up secondary CPUs ...
+[    0.170480] smp: Brought up 1 node, 1 CPU
+[    0.175719] Memory: 250192K/262144K available (3423K kernel code, 708K rwdata, 1406K rodata, 217K init, 291K bss, 11028K reserved, 0K cma-reserved)
+[    0.198499] devtmpfs: initialized
+[    0.299646] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.302223] futex hash table entries: 256 (order: 2, 16384 bytes, linear)
+[    0.363012] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.461033] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.491410] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.669878] clocksource: Switched to clocksource riscv_clocksource
+[    0.751363] NET: Registered PF_INET protocol family
+[    0.765896] IP idents hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.847228] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.849968] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.851876] TCP established hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.855886] TCP bind hash table entries: 2048 (order: 4, 65536 bytes, linear)
+[    0.862957] TCP: Hash tables configured (established 2048 bind 2048)
+[    0.867505] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    0.870639] UDP-Lite hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    0.878963] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.939932] workingset: timestamp_bits=46 max_order=16 bucket_order=0
+[    0.963087] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.973021] fuse: init (API version 7.41)
+[    0.993137] NET: Registered PF_ALG protocol family
+[    0.996498] io scheduler mq-deadline registered
+[    0.998268] io scheduler kyber registered
+[    1.020401] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 1 handlers for 2 contexts.
+[    4.383189] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    4.442532] printk: legacy console [ttyS0] disabled
+[    4.460575] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[    4.464170] printk: legacy console [ttyS0] enabled
+[    4.464170] printk: legacy console [ttyS0] enabled
+[    4.467083] printk: legacy bootconsole [sbi0] disabled
+[    4.467083] printk: legacy bootconsole [sbi0] disabled
+[    4.778826] loop: module loaded
+[    4.854057] brians-pcie-rc 20000000.pcie-rc: the link did not come up
+[    4.855999] brians-pcie-rc 20000000.pcie-rc: probe with driver brians-pcie-rc failed with error -110
+[    4.864777] bsc 4000000000.units: error -19: 0 units do not fit the device tree
+[    4.899427] tun: Universal TUN/TAP device driver, 1.6
+[    4.947795] nd_pmem namespace0.0: unable to guarantee persistence of writes
+[    5.000241] NET: Registered PF_INET6 protocol family
+[    5.095037] Segment Routing with IPv6
+[    5.102843] In-situ OAM (IOAM) with IPv6
+[    5.113143] sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver
+[    5.158331] NET: Registered PF_PACKET protocol family
+[    5.622425] clk: Disabling unused clocks
+[    5.716612] VFS: Mounted root (squashfs filesystem) readonly on device 259:0.
+[    5.749010] devtmpfs: mounted
+[    5.757152] Freeing unused kernel image (initmem) memory: 216K
+[    5.759062] Kernel memory protection not selected by kernel config.
+[    5.760631] Run /sbin/init-sim as init process
+init-sim: bash is running
+init-sim: mounted
+
+*** Ubuntu 24.04 LTS (riscv64) on the BriansSupercompute host cluster ***
+    Linux 6.12.0-dirty, 1 hart(s); root is /dev/pmem0 squashfs in die HBM
+
+[?2004hroot@(none):/# head -2 /etc/os-release; uname -srm; dpkg --version | head -1; aptt --version; ls /usr/bin | wc -l; df -h / | tail -1; free -m | head -2; ip -br liink; echo DISTRO-$((40 + 2))
+[?2004lPRETTY_NAME="Ubuntu 24.04 LTS"
+NAME="Ubuntu"
+Linux 6.12.0-dirty riscv64
+Debian 'dpkg' package management program version 1.22.6 (riscv64).
+apt 2.7.14 (riscv64)
+302
+/dev/root        70M   70M     0 100% /
+               total        used        free      shared  buff/cache   available
+Mem:             245          12         224           0          14         233
+lo               DOWN           00:00:00:00:00:00 <LOOPBACK> 
+sit0@NONE        DOWN           0.0.0.0 <NOARP> 
+DISTRO-42
+tb-cluster: 1055111 doublewords read from die HBM, 0 written
+tb-cluster: 629282026 cycles, 10835 bytes of console output
+tb-cluster: PASS (saw "DISTRO-42")
