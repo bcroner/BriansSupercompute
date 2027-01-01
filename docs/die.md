@@ -373,16 +373,27 @@ was there to avoid, and at 16 MB SPARSEMEM cannot even allocate its section map
 -- the controller profile first panicked in `memblocks_present` asking for 16 MB
 on a 16 MB cluster.
 
-`die-linux` runs the same image on the whole die, which is the real thing but
-tens of hours of simulation: the die's units are evaluated every cycle even
-while they are held in reset, so the boot costs roughly as much per cycle as a
-getfactors run and needs a hundred times the cycles. The cluster is the same
-RTL in both, which is why the block-level boot is the one that is run.
+`die-linux` runs the same image on the whole die, and that boot is done
+([`docs/logs/die-linux-boot.log`](logs/die-linux-boot.log)): the host cluster
+inside the die's own RTL -- its mesh, HBM model and a unit around it -- reaches
+its shell, runs `uname -a; nproc; echo DIE-LINUX-$((21 * 2))` typed at it and
+answers `DIE-LINUX-42`, in 54,516,110 cycles, 7,942 bytes of console.
+
+The cost is in the units, which are evaluated every cycle even while they are
+held in reset. At one unit the die runs about 33,900 cycles a second, so this
+boot takes about 27 minutes; at 256 it is proportionally more, which is why the
+cluster's own boot is the one in CI and the one run after a change. The cluster
+is the same RTL in both.
+
+Two lessons from running it. A build beside the simulation starves it: the
+first attempt shared two cores with a Verilator build and was killed without
+reaching userspace, so long runs get the machine to themselves. And the
+testbench's output is block-buffered into a redirect, so a run that is minutes
+ahead of its log looks stuck at whatever line last filled a 4 KB block --
+judge progress by the process, not the tail of the file.
 
 ## Not done here
 
-* The host and die controllers run bare metal; the spec's Linux on them (a
-  distro on the host, StripperOS micro on the die controllers) is not booted.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
 * The board has not been simulated as two packages: this die's root complex and

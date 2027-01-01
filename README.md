@@ -496,8 +496,13 @@ host profile and 46.5 million for the controller profile, which brings up its
 secondary harts on the way ([`docs/die.md`](docs/die.md),
 [host log](docs/logs/die-host-cluster-linux-boot.log),
 [controller log](docs/logs/die-dctrl-cluster-linux-boot.log)).
-`make die-linux` runs the same image on the whole die, which is tens of hours of
-simulation.
+`make die-linux` runs the same image on the whole die, and it is booted: the
+host cluster inside the die's own RTL -- mesh, HBM model and a unit around it --
+reaches its shell, runs a command typed there and answers with a marker the
+shell computes, in 54,516,110 cycles
+([log](docs/logs/die-linux-boot.log)). At one unit that is about 27 minutes of
+simulation; the full 256 are evaluated every cycle even held in reset, so the
+whole die costs proportionally more.
 
 Next:
 
@@ -508,8 +513,9 @@ Next:
    `HBM_SHARED_MB` (256 MB) is the clusters' shared area and the rest is divided
    equally between the units, 255 MB each on the die, enforced by the width of
    each unit's window (5.3, docs/die.md).
-3. **The whole-die Linux boot**, which needs either patience or a faster model
-   than Verilator's for the units that are held in reset.
+3. ~~The whole-die Linux boot.~~ Done: `make die-linux` reaches the shell inside
+   the die's own RTL (above). At 256 units the same boot needs a faster model
+   than Verilator's for the units held in reset, or the patience to wait.
 
 ## Sources
 
