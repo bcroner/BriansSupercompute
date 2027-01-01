@@ -433,8 +433,16 @@ activity.
   ([`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv), `make pcie-test`): the root
   complex's registers, a DMA engine on the mesh edge, and a Linux driver
   ([`sw/die/linux/pcie_rc`](sw/die/linux/pcie_rc), `make cluster-linux-pcie`).
-  The far end is a model here; the endpoint itself is built in BriansChip
-  (`rtl/chip/pcie_ep.sv`). In silicon the controller and PHY are vendor IP.
+  The far end is a model when this die is simulated alone; the endpoint itself
+  is built in BriansChip (`rtl/chip/pcie_ep.sv`), and the two are run against
+  each other: `make board-test` verilates this die's host cluster and root
+  complex and BriansChip's whole chip, each from its own repository, and joins
+  them at the link's pins (`tb/tb_board.cpp`) -- memory both ways through the
+  BAR, the mailbox answered by the other chip's software from its interrupt,
+  cache coherence across the link, DMA between the chip's memory and this
+  die's HBM -- and `make board-linux` runs the host's Linux and its driver
+  against the same chip ([`docs/die.md`](docs/die.md)). In silicon the
+  controller and PHY are vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -495,13 +503,13 @@ activity.
    their place in HBM (`make unit-test-hbm`, and every die run).
    The link to BriansArch (9): the root complex's registers, a DMA engine on the
    mesh edge and a model of the endpoint (`make pcie-test`; the host checks it
-   in every die run). Linux on the host and die controllers (7.5,
+   in every die run), and the board as two packages, this root complex against
+   BriansChip's own RTL (`make board-test`, `make board-linux`). Linux on the host and die controllers (7.5,
    `make die-linux`): both boot and run the job from user space, through the die's
    drivers and interrupts.
 
 Next: synthesis, for real area, power and timing figures in place of section
-8's estimates; the board as two packages in one simulation (this root complex
-and BriansChip's endpoint are each tested against a model of the other); the units'
+8's estimates; the units'
 own Linux images loaded by the host, with their network bridged; a full
 distribution on the host.
 
