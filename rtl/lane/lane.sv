@@ -292,8 +292,11 @@ module lane #(
     // =====================================================================
     typedef enum logic [2:0] { S_IDLE, S_WB, S_FILL, S_UNC_RD, S_UNC_WR, S_MWB } sst_e;
     sst_e          sst    [16];
-    logic [1023:0] ldata  [16][16];
-    logic [48:0]   ltag   [16][16];
+    // the lines and their tags are in lane_line_ram, one per slice, read at
+    // the set of the request the slice is serving
+    logic [3:0]    s_set  [16];
+    logic [1023:0] s_line [16];
+    logic [48:0]   s_tag  [16];
     logic [15:0]   lvalid [16], ldirty [16];
     logic [255:0]  pin;
     logic [RB-1:0] rr     [16];
@@ -381,8 +384,8 @@ module lane #(
                 r = s_req[s];
                 a = rq_addr[r];
                 set = (rq_op[r] == OP_SLOT) ? rq_slot[r][3:0] : a[14:11];
-                s_hit[s] = lvalid[s][set] && ltag[s][set] == a[63:15];
-                word = ldata[s][set][a[6:3]*64 +: 64];
+                s_hit[s] = lvalid[s][set] && s_tag[s] == a[63:15];
+                word = s_line[s][a[6:3]*64 +: 64];
                 w32 = rq_wmask[r] != 8'hFF;
                 ea = {a[63:3], (rq_wmask[r] == 8'hF0) ? 3'd4 : 3'd0};
                 case (rq_op[r])
@@ -648,12 +651,30 @@ module lane #(
     genvar gs;
     generate
         for (gs = 0; gs < 16; gs++) begin : g_slice
+            // The slice's lines. Read at the set of the request being served;
+            // written one doubleword at a time by a hit, a whole line by a refill.
+            always_comb begin
+                s_set[gs] = (rq_op[s_req[gs]] == OP_SLOT) ? rq_slot[s_req[gs]][3:0] : rq_addr[s_req[gs]][14:11];
+            end
+            lane_line_ram u_ram (
+                .clk(clk), .rst_n(rst_n),
+                .rset_i   (s_set[gs]),
+                .rline_o  (s_line[gs]),
+                .rtag_o   (s_tag[gs]),
+                .ww_en_i  (sst[gs] == S_IDLE && s_go[gs] && s_perf[gs] && s_word_we[gs]),
+                .ww_set_i (s_set[gs]),
+                .ww_idx_i (rq_addr[s_req[gs]][6:3]),
+                .ww_data_i(s_word_new[gs]),
+                .wl_en_i  (sst[gs] == S_FILL && port_busy && port_owner == 4'(gs) && pq[gs] && mem_ready_i && !mem_err_i),
+                .wl_set_i (pq_addr[gs][14:11]),
+                .wl_data_i(mem_rdata_i),
+                .wl_tag_i (pq_addr[gs][63:15])
+            );
             always_ff @(posedge clk or negedge rst_n) begin
                 if (!rst_n) begin
                     sst[gs] <= S_IDLE; lvalid[gs] <= '0; ldirty[gs] <= '0; rr[gs] <= '0; owner[gs] <= '0;
                     pq[gs] <= 1'b0; pq_we[gs] <= 1'b0; pq_addr[gs] <= '0; pq_wdata[gs] <= '0; pq_wmask[gs] <= '0;
                     unc_line[gs] <= '0; has_owner[gs] <= 1'b0; miss_a[gs] <= '0;
-                    for (int k = 0; k < 16; k++) begin ldata[gs][k] <= '0; ltag[gs][k] <= '0; end
                 end else begin
                     logic port_done;
                     port_done = port_busy && port_owner == 4'(gs) && pq[gs] && mem_ready_i;
@@ -668,10 +689,7 @@ module lane #(
                             if (s_perf[gs]) begin
                                 rr[gs] <= s_req[gs];
                                 has_owner[gs] <= 1'b0;
-                                if (s_word_we[gs]) begin
-                                    ldata[gs][set][a[6:3]*64 +: 64] <= s_word_new[gs];
-                                    ldirty[gs][set] <= 1'b1;
-                                end
+                                if (s_word_we[gs]) ldirty[gs][set] <= 1'b1;   // the word itself: u_ram below
                                 if (rq_op[r] == OP_CBO && s_hit[gs] && rq_cbo[r] != 2'd1 && !pin[{4'(gs), set}])
                                     lvalid[gs][set] <= 1'b0;                       // flush / inval
                                 if (rq_op[r] == OP_SLOT && rq_cbo[r] != 2'd1 && !pin[{4'(gs), set}])
@@ -679,15 +697,15 @@ module lane #(
                             end else if (s_cbo_wb[gs]) begin
                                 // write the line back, then perform the operation on the clean line
                                 sst[gs] <= S_MWB; owner[gs] <= s_req[gs]; has_owner[gs] <= 1'b1;
-                                pq[gs] <= 1'b1; pq_we[gs] <= 1'b1; pq_addr[gs] <= {ltag[gs][set], set, 4'(gs), 7'd0};
-                                pq_wdata[gs] <= ldata[gs][set]; pq_wmask[gs] <= '1;
+                                pq[gs] <= 1'b1; pq_we[gs] <= 1'b1; pq_addr[gs] <= {s_tag[gs], set, 4'(gs), 7'd0};
+                                pq_wdata[gs] <= s_line[gs]; pq_wmask[gs] <= '1;
                             end else if (s_miss_unc[gs]) begin
                                 sst[gs] <= S_UNC_RD; owner[gs] <= s_req[gs]; has_owner[gs] <= 1'b1;
                                 pq[gs] <= 1'b1; pq_we[gs] <= 1'b0; pq_addr[gs] <= {a[63:7], 7'd0}; pq_wmask[gs] <= '0;
                             end else if (s_miss_wb[gs]) begin
                                 sst[gs] <= S_WB; owner[gs] <= s_req[gs]; has_owner[gs] <= 1'b1; miss_a[gs] <= a;
-                                pq[gs] <= 1'b1; pq_we[gs] <= 1'b1; pq_addr[gs] <= {ltag[gs][set], set, 4'(gs), 7'd0};
-                                pq_wdata[gs] <= ldata[gs][set]; pq_wmask[gs] <= '1;
+                                pq[gs] <= 1'b1; pq_we[gs] <= 1'b1; pq_addr[gs] <= {s_tag[gs], set, 4'(gs), 7'd0};
+                                pq_wdata[gs] <= s_line[gs]; pq_wmask[gs] <= '1;
                             end else if (s_miss_fill[gs]) begin
                                 sst[gs] <= S_FILL; owner[gs] <= s_req[gs]; has_owner[gs] <= 1'b1;
                                 pq[gs] <= 1'b1; pq_we[gs] <= 1'b0; pq_addr[gs] <= {a[63:7], 7'd0}; pq_wmask[gs] <= '0;
@@ -712,9 +730,7 @@ module lane #(
                             logic [63:0] a;
                             a = pq_addr[gs];
                             pq[gs] <= 1'b0;
-                            if (!mem_err_i) begin
-                                ldata[gs][a[14:11]] <= mem_rdata_i;
-                                ltag[gs][a[14:11]] <= a[63:15];
+                            if (!mem_err_i) begin                  // the line and its tag: u_ram below
                                 lvalid[gs][a[14:11]] <= 1'b1;
                                 ldirty[gs][a[14:11]] <= 1'b0;
                             end

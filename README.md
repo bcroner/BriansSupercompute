@@ -420,6 +420,18 @@ SRAM at 6 transistors per bit.
 The compute die fits one 858 mm^2 reticle across the whole range. Unit tiles
 are about 0.8-2.0 mm^2 each.
 
+**Measured** ([`docs/synthesis.md`](docs/synthesis.md), `make synth`: Yosys to
+the open ASAP7 cell library, transistors at 4 per NAND2 equivalent). The worker
+is 0.32 million transistors, the bottom of its range, so the 65,536 workers are
+21.0 billion. The controller as the die builds it is 7.0 million without its
+issue queue, above its range, and 3.78 million of that is a physical register
+file still sized for BriansRISCV's ten-wide core (384 registers, 14 read ports);
+sized for the two-wide controller it is 0.54 million, which would bring the
+controller to about 3.8 million and the 4,352 unit controllers from 30.6 to 16.5
+billion. That change is not made yet. The lane's, unit's and mesh's own logic
+and the issue queue are not measured (the tools ran out of memory or could not
+read them), so the table above stands for those rows.
+
 **Power:** at the B200-derived rate in BriansChip's [ESTIMATES.md](https://github.com/bcroner/BriansChip/blob/main/docs/ESTIMATES.md) (about 4.8 W per billion
 transistors at full load in N4P), the compute die would be 200-430 W at full
 activity in N4P terms and less in N2. The stacked SRAM is mostly leakage and
@@ -508,8 +520,13 @@ activity.
    `make die-linux`): both boot and run the job from user space, through the die's
    drivers and interrupts.
 
-Next: synthesis, for real area, power and timing figures in place of section
-8's estimates; the units'
+Synthesis (8, `make synth`): the worker, the controller's blocks but its
+issue queue, and the die's small blocks are measured; see docs/synthesis.md for
+what is not and why.
+
+Next: the controller's register file sized for its two-wide core (14 billion
+transistors, by the measurement above); the blocks synthesis could not reach,
+and power, which needs switching activity; the units'
 own Linux images loaded by the host, with their network bridged; a full
 distribution on the host.
 
