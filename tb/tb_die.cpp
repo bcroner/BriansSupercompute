@@ -37,6 +37,10 @@ int main(int argc, char** argv) {
     std::vector<std::pair<std::string, uint64_t>> host_bins, dctrl_bins;
     bool linux_run = false;
     std::string input, input_after, pass_on;
+    // +plain=TEXT: some other bare-metal programs in +dir (make die-net). The run
+    // passes when the host ends it through tohost with 1 and has printed TEXT;
+    // nothing about getfactors is checked.
+    std::string plain;
     auto unescape = [](const std::string& v) {
         std::string r;
         for (size_t i = 0; i < v.size(); i++)
@@ -59,6 +63,7 @@ int main(int argc, char** argv) {
         if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
+        if (!strncmp(argv[i], "+plain=", 7)) plain = unescape(argv[i] + 7);
     }
     elf::Image host, dctrl;
     auto from_bins = [](const std::vector<std::pair<std::string, uint64_t>>& bins, elf::Image& img) {
@@ -155,6 +160,16 @@ int main(int argc, char** argv) {
         std::printf("%s\ntb: %llu cycles: %s\n", hline.c_str(), (unsigned long long)cyc, passed ? "PASS" : "FAIL");
         delete t;
         return passed ? 0 : 1;
+    }
+
+    if (!plain.empty()) {
+        const bool ok = exited && exitv == 1 && out.find(plain) != std::string::npos;
+        std::printf("tb: %d units, %llu cycles; mega-lane hits %llu misses %llu write-backs %llu: %s\n", NUM_UNITS,
+                    (unsigned long long)cyc, (unsigned long long)t->ml_hits_o, (unsigned long long)t->ml_misses_o,
+                    (unsigned long long)t->ml_writebacks_o, ok ? "PASS" : "FAIL");
+        if (!ok) std::printf("tb: exited=%d tohost=0x%llx\n", exited, (unsigned long long)exitv);
+        delete t;
+        return ok ? 0 : 1;
     }
 
     // check the witness the host printed against the instance, independently of the host

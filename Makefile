@@ -20,6 +20,7 @@
 #   make pcie-test      the board link to the BriansArch package on its own
 #   make die-linux      Linux on the host and die-controller clusters, driving the same run
 #   make cluster-linux-pcie  the host's shell driving the board link (spec 9)
+#   make die-net        the units' network on the die, bare metal (two units)
 #   make synth          every block through Yosys to ASAP7 cells (docs/synthesis.md)
 #   make board-test     the board as two packages: this die's root complex against BriansChip's own RTL
 #   make board-linux    the same with the host's Linux and its PCIe driver
@@ -389,6 +390,16 @@ cluster-linux-pcie: $(HOST_IMG) $(PCSIM)
 	$(PCSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) '+input_after=# ' \
 	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x200 > window_addr; cat window; echo "512 0x40000 8 1" > dma; cat dma; echo 0 > window; echo "512 0x40000 8 2" > dma; echo 0x200 > window_addr; cat window; grep pcie-rc /proc/interrupts; echo PCIE-DRIVER-$$((21 * 2))\n' \
 	  '+pass_on=PCIE-DRIVER-42'
+
+# The units' network on the die, bare metal (docs/die.md): the rings of
+# sw/die/linux/driver/bscnet.h between the host and each unit, in the unit's HBM
+# partition, with the unit woken by the die's interrupt and the host by the
+# unit's event. Two units in two mega-lanes.
+die-net:
+	$(MAKE) die-net-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1
+die-net-run: $(DSIM)
+	$(MAKE) -C sw/die/net OUT=$(CURDIR)/build/die-net
+	$(DSIM) +dir=build/die-net '+plain=DIE-NET PASS' +maxcycles=20000000
 
 # Synthesis to ASAP7 cells, block by block (docs/synthesis.md). Hours, and one
 # Yosys at a time: the larger blocks take 9 GB and more.

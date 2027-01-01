@@ -17,7 +17,9 @@
 //     0x40_0000_0000 + a      die HBM byte a, through the mega-lane cache: the shared part
 //                             (a < HBM_PART_BASE) and the unit's own partition; any other
 //                             unit's partition is refused (reads 0, writes nothing)
-//     0x7F_0000_0000 + 0x00   MBOX_IN    (read: the word the clusters left for the unit)
+//     0x7F_0000_0000 + 0x00   MBOX_IN    (read: the word the clusters left for the unit; a
+//                             cluster's write raises the unit's PLIC source 30 until
+//                             the unit reads it)
 //                    + 0x08   MBOX_OUT   (write: a word for the clusters)
 //                    + 0x10   ML_CLEAN   (write an HBM offset: write that line back)
 //                    + 0x18   ML_FLUSH   (write an HBM offset: write back and drop it)
@@ -159,6 +161,7 @@ module brians_supercompute_die
     logic [63:0]          ld_data   [NUM_UNITS];
     logic [63:0]          mbox_to   [NUM_UNITS];
     logic [63:0]          mbox_from [NUM_UNITS];
+    logic [NUM_UNITS-1:0] mbox_pend;               // MBOX_TO written, not yet read by the unit: its interrupt
     logic [63:0]          exit_val  [NUM_UNITS];
     logic [NUM_UNITS-1:0] u_exit_valid;
     logic [63:0]          u_exit_val [NUM_UNITS];
@@ -488,6 +491,7 @@ module brians_supercompute_die
                     ld_data[gu]   <= '0;
                     mbox_to[gu]   <= '0;
                     mbox_from[gu] <= '0;
+                    mbox_pend[gu] <= 1'b0;
                     clkdiv[gu]    <= 8'd0;
                     clkgate[gu]   <= 1'b1;               // every unit starts with its clock stopped (README 7.3)
                     exit_val[gu]  <= '0;
@@ -518,6 +522,7 @@ module brians_supercompute_die
                             default: ;
                         endcase
                     end
+                    if (!run[gu]) mbox_pend[gu] <= 1'b0;       // nothing is pending for a unit in reset
                     if (u_exit_valid[gu] && run[gu]) begin
                         exited[gu]   <= 1'b1;
                         exit_val[gu] <= u_exit_val[gu];
@@ -532,6 +537,7 @@ module brians_supercompute_die
                             end
                             ur_rdata[gu] <= '0;
                         end else begin
+                            if (uoff == 64'h00) mbox_pend[gu] <= 1'b0;     // the unit has it
                             case (uoff)
                                 64'h00:  ur_rdata[gu] <= mbox_to[gu];
                                 64'h08:  ur_rdata[gu] <= mbox_from[gu];
@@ -547,6 +553,10 @@ module brians_supercompute_die
                             endcase
                         end
                     end
+                    // a cluster's word for the unit: its interrupt, until the unit reads
+                    // MBOX_IN (last, so a word written as the unit reads the one before it
+                    // still interrupts)
+                    if (mine && cw_off == 32'h18 && run[gu]) mbox_pend[gu] <= 1'b1;
                 end
             end
         end
@@ -670,6 +680,7 @@ module brians_supercompute_die
                 .ext_ready_i     (ex_ready),
                 .ext_rdata_i     (ex_rdata),
                 .ext_lane_o      (ex_lane_unused),
+                .ext_irq_i       (mbox_pend[u]),
                 .dbg_die_o       (ex_dbg_unused)
             );
         end
