@@ -49,12 +49,20 @@ if [ ! -f "$W/busybox-$PROFILE/busybox" ]; then
 fi
 B="$W/busybox-$PROFILE"
 
+# the host's test of its board-link driver (drivers/pcietest.c)
+if [ "$PROFILE" = host ]; then
+    ${X}gcc -O2 -static -nostdlib -ffreestanding -fno-builtin -march=rv64gc -mabi=lp64d -I"$HERE/drivers" \
+        "$HERE/drivers/pcietest.c" -o "$W/pcietest"
+    ${X}strip "$W/pcietest"
+fi
+
 # initramfs: the shell, and an init that says which cluster this is
 {
     printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "dir /proc 0755 0 0" \
         "dir /sys 0755 0 0" "dir /tmp 1777 0 0" "dir /root 0700 0 0" "dir /bin 0755 0 0" \
         "dir /sbin 0755 0 0" "dir /usr 0755 0 0" "dir /usr/bin 0755 0 0" "dir /usr/sbin 0755 0 0" \
         "file /bin/busybox $B/busybox 0755 0 0" "file /init $HERE/init-$PROFILE.sh 0755 0 0"
+    [ "$PROFILE" = host ] && echo "file /bin/pcietest $W/pcietest 0755 0 0"
     sed 's|^\(.*\)$|slink \1 /bin/busybox 0777 0 0|' "$B/busybox.links" | grep -v "^slink /bin/busybox "
 } > "$W/initramfs-$PROFILE.list"
 
@@ -68,6 +76,17 @@ dtc -q -I dts -O dtb -o "$W/$PROFILE.dtb" "$W/$PROFILE.dts"
 # at 16 MB SPARSEMEM cannot even allocate its section map (the controller
 # profile panicked in memblocks_present asking for 16 MB on a 16 MB cluster).
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
+# the host's board-link driver (drivers/briansarch_pcie.c), built into the kernel
+D="$W/linux/drivers/misc"
+cp "$HERE/drivers/briansarch_pcie.c" "$HERE/drivers/briansarch_pcie.h" "$D/"
+grep -q BRIANSARCH_PCIE "$D/Kconfig" || sed -i '/^endmenu/i \
+config BRIANSARCH_PCIE\
+\ttristate "BriansSupercompute board link to the BriansArch package"\
+\tdepends on OF \&\& 64BIT\
+\thelp\
+\t  The host cluster'"'"'s root complex (rtl/die/pcie_link.sv): /dev/briansarch.\
+' "$D/Kconfig"
+grep -q briansarch_pcie "$D/Makefile" || echo 'obj-$(CONFIG_BRIANSARCH_PCIE) += briansarch_pcie.o' >> "$D/Makefile"
 mkdir -p "$W/kbuild-$PROFILE"
 cp "$UNIT_LINUX/brians_defconfig" "$W/kbuild-$PROFILE/.config"
 C="$W/linux/scripts/config --file $W/kbuild-$PROFILE/.config"
@@ -76,6 +95,7 @@ $C --set-str INITRAMFS_SOURCE "$W/initramfs-$PROFILE.list" -d INITRAMFS_COMPRESS
    --set-val NR_CPUS "$NH" -e DEVMEM -d STRICT_DEVMEM \
    -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
    --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1
+[ "$PROFILE" = host ] && $C -e BRIANSARCH_PCIE
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild-$PROFILE" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 

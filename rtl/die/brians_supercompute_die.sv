@@ -218,6 +218,7 @@ module brians_supercompute_die
         pcie_reg_req = cx_req[0] && cx_is_pcie(cx_addr[0]);
     end
 
+    /* verilator lint_off PINCONNECTEMPTY */   // the endpoint is the model inside pcie_link
     pcie_link u_pcie (
         .clk         (clk),
         .rst_n       (rst_n),
@@ -234,9 +235,13 @@ module brians_supercompute_die
         .hbm_wmask_o (e_wmask[2]),
         .hbm_rsp_i   (e_rsp[2]),
         .hbm_rdata_i (e_rdata[2]),
+        .bl_link_up_o(), .bl_ep_rst_o(), .bl_req_valid_o(), .bl_req_ready_i(1'b0), .bl_req_type_o(),
+        .bl_req_addr_o(), .bl_req_data_o(), .bl_cpl_valid_i(1'b0), .bl_cpl_data_i(64'd0),
+        .bl_msg_valid_i(1'b0), .bl_msg_data_i(64'd0),
         .link_up_o   (pcie_link_up),
         .dma_words_o (pcie_dma_words)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     assign e_op[2] = pcie_dma_we ? OP_WR : OP_RD;
 
     // ---------------- control registers ----------------

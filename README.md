@@ -416,14 +416,17 @@ activity.
 ## 9. Board
 
 * Two packages, each with its own voltage regulators and 4 HBM3 stacks.
-* PCIe Gen6 x16 between them, as built in
-  [`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv): the root complex's registers in
-  the host cluster's map at `0x2000_0000` (link training, a mailbox, a window
-  into the endpoint's memory and a DMA engine to and from die HBM over an edge
-  port of the mesh), the link as a per-doubleword latency, and the endpoint as a
-  model of the BriansArch package. `make pcie-test` exercises all of it. In
-  silicon the controller and PHY are vendor IP; BriansChip still needs a PCIe
-  endpoint added, and the host's Linux a driver for this one.
+* PCIe Gen6 x16 between them, as built
+  ([`docs/board-link.md`](docs/board-link.md)): the root complex in
+  [`rtl/die/pcie_link.sv`](rtl/die/pcie_link.sv), in the host cluster's map at
+  `0x2000_0000` (link training, a mailbox, a window into the endpoint's memory
+  and a DMA engine to and from die HBM over an edge port of the mesh); the
+  endpoint in BriansChip (`rtl/chip/pcie_ep.sv` there: a BAR into its memory,
+  mailbox registers, an interrupt); and the host's Linux driver,
+  `/dev/briansarch` (`sw/die/linux/drivers`). `make pcie-linux` and
+  `make pcie-linux-chip` boot the host's Linux and test the driver against the
+  endpoint model and against BriansChip's endpoint. In silicon the controllers
+  and PHYs are vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -492,7 +495,10 @@ simulation.
 
 Next:
 
-1. **A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.
+1. ~~**A PCIe driver** in the host's Linux, and a PCIe endpoint in BriansChip.~~
+   **Done** ([`docs/board-link.md`](docs/board-link.md)): the driver passes its
+   test in the host's Linux against both the endpoint model and BriansChip's
+   endpoint, and BriansChip tests its endpoint with its own CPUs.
 2. **How the shared area and the partitions share HBM** on the full die, where
    256 partitions of 256 MB are the whole 64 GB (docs/die.md).
 3. **The whole-die Linux boot**, which needs either patience or a faster model

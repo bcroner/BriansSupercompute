@@ -274,8 +274,10 @@ two clusters), so its traffic reaches HBM the way the clusters' does.
 `make pcie-test` trains the link, runs the mailbox round trip, writes and reads
 endpoint memory through the window, DMAs a block each way against a model of HBM
 and checks that the engine will not start while the link is down. In silicon the
-controller and PHY are vendor IP and the endpoint is the other package, which has
-no endpoint of its own yet (README section 9).
+controller and PHY are vendor IP and the endpoint is the other package:
+BriansChip's `rtl/chip/pcie_ep.sv`, on the interface of
+[docs/board-link.md](board-link.md), which also describes the host's Linux
+driver and its tests.
 
 ## Linux on the clusters (spec 6.1 and 6.2)
 
@@ -339,8 +341,6 @@ RTL in both, which is why the block-level boot is the one that is run.
   distro on the host, StripperOS micro on the die controllers) is not booted.
 * Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
   Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* The host's Linux needs a driver for the link of section 9, and BriansChip
-  needs a PCIe endpoint of its own.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough

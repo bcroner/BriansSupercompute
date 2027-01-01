@@ -46,19 +46,19 @@ for h in range(nh):
 
 # the die fabric, as seen from a cluster (docs/die.md)
 fabric = f"""
-        die-info@3000000000 {{
+        die-info@30000000000 {{
             compatible = "bcroner,supercompute-die-info";
-            reg = <0x30 0x00000000 0x0 0x1000>;
+            reg = <0x300 0x00000000 0x0 0x1000>;
         }};
 
-        unit-control@1000000000 {{
+        unit-control@10000000000 {{
             compatible = "bcroner,supercompute-unit-control";
-            reg = <0x10 0x00000000 0x0 0x{num_units * 0x1000:x}>;
+            reg = <0x100 0x00000000 0x{num_units:x} 0x00000000>;   /* unit u at + (u << 32) */
         }};
 
-        die-hbm@2000000000 {{
+        die-hbm@4000000000 {{
             compatible = "bcroner,supercompute-die-hbm";
-            reg = <0x20 0x00000000 0x10 0x00000000>;
+            reg = <0x40 0x00000000 0x10 0x00000000>;
         }};"""
 
 pcie = """

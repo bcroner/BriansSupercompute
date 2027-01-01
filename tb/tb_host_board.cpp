@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The host cluster with its board link (rtl/die/host_board.sv): for booting the
+// host's Linux and its PCIe driver against the root complex and endpoint model.
+//
+//   Vhost_board +bin=FILE@ADDR [+bin=...] [+maxcycles=N] [+input_after=TEXT]
+//                [+input=TEXT] [+pass_on=TEXT] [+quiet]
+//
+#include "Vhost_board.h"
+#include "verilated.h"
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    uint64_t maxcycles = 2000000000;
+    std::string input, input_after, pass_on;
+    bool quiet = false;
+    std::vector<std::pair<std::string, uint64_t>> bins;
+
+    auto unescape = [](const std::string& v) {
+        std::string r;
+        for (size_t i = 0; i < v.size(); i++) {
+            if (v[i] == '\\' && i + 1 < v.size()) {
+                char c = v[++i];
+                r += (c == 'n') ? '\n' : (c == 'r') ? '\r' : (c == 't') ? '\t' : c;
+            } else r += v[i];
+        }
+        return r;
+    };
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        if (a.rfind("+bin=", 0) == 0) {
+            std::string v = a.substr(5);
+            size_t at = v.rfind('@');
+            bins.emplace_back(v.substr(0, at), at == std::string::npos ? 0x80000000ull
+                                                                       : strtoull(v.c_str() + at + 1, nullptr, 0));
+        } else if (a.rfind("+maxcycles=", 0) == 0) maxcycles = strtoull(a.c_str() + 11, nullptr, 0);
+        else if (a.rfind("+input=", 0) == 0) input = unescape(a.substr(7));
+        else if (a.rfind("+input_after=", 0) == 0) input_after = unescape(a.substr(13));
+        else if (a.rfind("+pass_on=", 0) == 0) pass_on = unescape(a.substr(9));
+        else if (a == "+quiet") quiet = true;
+    }
+    if (bins.empty()) { std::printf("give +bin=FILE@ADDR\n"); return 2; }
+
+    auto* t = new Vhost_board;
+    uint64_t cyc = 0;
+    auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); cyc++; };
+
+    t->rst_n = 0;
+    t->load_en_i = 0; t->load_addr_i = 0; t->load_data_i = 0; t->tohost_addr_i = 0;
+    t->uart_rx_valid_i = 0; t->uart_rx_data_i = 0;
+    tick();
+
+    for (auto& b : bins) {
+        std::ifstream f(b.first, std::ios::binary);
+        if (!f) { std::printf("cannot read %s\n", b.first.c_str()); return 1; }
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        for (size_t o = 0; o < bytes.size(); o += 8) {
+            uint64_t w = 0;
+            std::memcpy(&w, &bytes[o], std::min<size_t>(8, bytes.size() - o));
+            t->load_addr_i = b.second + o;
+            t->load_data_i = w;
+            t->load_en_i = 1;
+            tick();
+        }
+        t->load_en_i = 0;
+        std::printf("tb-host-board: %zu KB at 0x%llx\n", bytes.size() >> 10, (unsigned long long)b.second);
+    }
+    tick();
+    t->rst_n = 1;
+
+    std::string line, out;
+    size_t input_pos = 0;
+    uint64_t next_input = 0;
+    bool passed = false, exited = false;
+    uint64_t exitv = 0;
+    while (cyc < maxcycles && !passed && !exited) {
+        tick();
+        if (t->uart_tx_valid_o) {
+            char c = (char)t->uart_tx_data_o;
+            out += c;
+            if (c == '\n') {
+                if (!quiet) { std::printf("%s\n", line.c_str()); std::fflush(stdout); }
+                line.clear();
+            } else line += c;
+        }
+        // type +input once +input_after has been printed
+        t->uart_rx_valid_i = 0;
+        if (input_pos < input.size() && cyc >= next_input && t->uart_rx_ready_o &&
+            (input_after.empty() || out.find(input_after) != std::string::npos)) {
+            t->uart_rx_valid_i = 1;
+            t->uart_rx_data_i = uint8_t(input[input_pos++]);
+            next_input = cyc + 2000;
+        }
+        if (!pass_on.empty() && out.find(pass_on) != std::string::npos) passed = true;
+        if (t->exit_valid_o) { exited = true; exitv = t->exit_val_o; }
+    }
+    if (!line.empty() && !quiet) std::printf("%s\n", line.c_str());
+
+    std::printf("tb-host-board: %llu cycles, %zu bytes of console output%s; link %s, %llu DMA doublewords, "
+                "%llu host accesses to HBM, %u mailbox words answered by BriansChip's firmware\n", (unsigned long long)cyc, out.size(),
+                exited ? " (the program exited)" : "", t->link_up_o ? "up" : "down",
+                (unsigned long long)t->dma_words_o, (unsigned long long)t->hbm_ops_o, unsigned(t->fw_answers_o));
+    if (passed) std::printf("tb-host-board: PASS (saw \"%s\")\n", pass_on.c_str());
+    else if (exited && exitv == 1) std::printf("tb-host-board: PASS (tohost 1)\n");
+    else std::printf("tb-host-board: FAIL (tohost 0x%llx, never saw \"%s\")\n", (unsigned long long)exitv,
+                     pass_on.c_str());
+    delete t;
+    return (passed || (exited && exitv == 1)) ? 0 : 1;
+}

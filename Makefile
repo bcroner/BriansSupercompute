@@ -226,7 +226,7 @@ NVARS       ?= 14
 NCLAUSES    ?= 64
 PLANT       ?=
 LOW         ?=
-DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
+DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
 DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)/Vbrians_supercompute_die
 
@@ -354,12 +354,12 @@ cdc-test: $(CSIM)
 
 # The board link to the BriansArch package, on its own (docs/die.md)
 PSIM := obj_pcie/Vpcie_link
-$(PSIM): rtl/die/pcie_link.sv tb/tb_pcie.cpp
+$(PSIM): rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv tb/tb_pcie.cpp
 	verilator -O2 --cc --exe --build -j $(JOBS) -Wall -Wno-fatal --top-module pcie_link --Mdir obj_pcie \
-	  -CFLAGS "-O2 -std=c++17" rtl/die/pcie_link.sv $(CURDIR)/tb/tb_pcie.cpp > obj_pcie.log 2>&1 || (tail -30 obj_pcie.log; false)
+	  -CFLAGS "-O2 -std=c++17" rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv $(CURDIR)/tb/tb_pcie.cpp > obj_pcie.log 2>&1 || (tail -30 obj_pcie.log; false)
 
 pcie-lint:
-	verilator --lint-only -Wall --top-module pcie_link rtl/die/pcie_link.sv
+	verilator --lint-only -Wall --top-module pcie_link rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv
 
 pcie-test: $(PSIM)
 	$(PSIM)
@@ -376,3 +376,41 @@ die-gals: $(DSIM)
 	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES) CLKDIV_ODD=$(CLKDIV_ODD)
 	$(DSIM) +maxcycles=80000000
 	$(MAKE) -C sw/die NUM_UNITS=$(NUM_UNITS) UNIT_LANES=$(UNIT_LANES)
+
+# ---------------------------------------------------------------- the host's PCIe driver
+# The host cluster with its root complex, link and endpoint model and an HBM stand-in
+# (rtl/die/host_board.sv); boots the host's Linux with the board-link driver built in
+# (sw/die/linux/drivers) and runs pcietest from its shell.
+PCIE_HARTS ?= 4
+PCIE_LINUX_W := build/pcie-linux
+HBSIM := obj_host_board$(PCIE_HARTS)/Vhost_board
+$(HBSIM): $(CTRL_RTL) rtl/die/die_cluster.sv rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv rtl/briansarch/pcie_ep.sv rtl/briansarch/briansarch_side.sv rtl/die/host_board.sv tb/tb_host_board.cpp
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_host_board$(PCIE_HARTS) \
+	  $(CTRL_VFLAGS) -GNH=$(PCIE_HARTS) --top-module host_board $(CTRL_RTL) rtl/die/die_cluster.sv \
+	  rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv rtl/briansarch/pcie_ep.sv rtl/briansarch/briansarch_side.sv rtl/die/host_board.sv $(CURDIR)/tb/tb_host_board.cpp \
+	  -CFLAGS "-O2 -std=c++17" > obj_host_board.log 2>&1 || (grep -m20 -E "%Error|error" obj_host_board.log; false)
+
+$(PCIE_LINUX_W)/fw_payload-host.bin: sw/die/linux/build.sh sw/die/linux/gen_dts.py sw/die/linux/drivers/*
+	sw/die/linux/build.sh host $(PCIE_HARTS) 32 $(PCIE_LINUX_W)
+
+host-board-lint:
+	@verilator --lint-only -Wall -GEXT_EP=1\'b1 --top-module host_board $(CTRL_RTL) rtl/die/die_cluster.sv \
+	  rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv rtl/briansarch/pcie_ep.sv rtl/briansarch/briansarch_side.sv rtl/die/host_board.sv 2>&1 | grep -E "^%(Warning|Error)" | grep -E "rtl/die/|%Error"; test $$? -eq 1
+	@echo "host-board-lint: clean"
+
+# about an hour of simulation each: boot, then pcietest from the shell; pcie-linux against the
+# endpoint model, pcie-linux-chip against BriansChip's endpoint (rtl/briansarch)
+PCIE_CHECK := '+input_after=\# ' '+input=dmesg | grep briansarch; ls -l /dev/briansarch; pcietest\n' '+pass_on=PCIE-TEST PASS'
+pcie-linux: $(HBSIM) $(PCIE_LINUX_W)/fw_payload-host.bin
+	$(HBSIM) +bin=$(PCIE_LINUX_W)/fw_payload-host.bin@0x80000000 +maxcycles=3000000000 $(PCIE_CHECK)
+
+HBSIM_CHIP := obj_host_board$(PCIE_HARTS)_chip/Vhost_board
+$(HBSIM_CHIP): $(HBSIM)
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_host_board$(PCIE_HARTS)_chip \
+	  $(CTRL_VFLAGS) -GNH=$(PCIE_HARTS) -GEXT_EP=1\'b1 --top-module host_board $(CTRL_RTL) rtl/die/die_cluster.sv \
+	  rtl/die/pcie_ep_model.sv rtl/die/pcie_link.sv rtl/briansarch/pcie_ep.sv rtl/briansarch/briansarch_side.sv \
+	  rtl/die/host_board.sv $(CURDIR)/tb/tb_host_board.cpp \
+	  -CFLAGS "-O2 -std=c++17" > obj_host_board.log 2>&1 || (grep -m20 -E "%Error|error" obj_host_board.log; false)
+
+pcie-linux-chip: $(HBSIM_CHIP) $(PCIE_LINUX_W)/fw_payload-host.bin
+	$(HBSIM_CHIP) +bin=$(PCIE_LINUX_W)/fw_payload-host.bin@0x80000000 +maxcycles=3000000000 $(PCIE_CHECK)

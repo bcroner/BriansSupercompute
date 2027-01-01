@@ -49,3 +49,5 @@ jobs:
         run: make die-lint
       - name: Die end to end, 4 units in 2 mega-lanes - host, die controllers, units, 128 workers run getfactors 3SAT
         run: make die-getfactors
+      - name: Host board with BriansChip's PCIe endpoint, lint
+        run: make host-board-lint

@@ -10,9 +10,11 @@
 //     cycles. Gen6 x16 is about 128 GB/s each way, so at a 1 GHz reference a
 //     doubleword is far less than a cycle; LINK_LAT stands for the controller
 //     and PHY latency, not for bandwidth;
-//   * a model of the endpoint: EP_WORDS doublewords of memory and a mailbox,
-//     standing for the BriansArch package (which has no PCIe endpoint yet:
-//     README section 9).
+//   * the board-link interface to the endpoint (docs/board-link.md): memory
+//     reads and writes into the endpoint's BAR, and mailbox messages each way;
+//   * the endpoint: pcie_ep_model.sv (memory and a mailbox that answers each
+//     word plus one), or, with EXT_EP, an endpoint outside on the bl_* ports
+//     (BriansChip's rtl/chip/pcie_ep.sv).
 //
 // In silicon the controller and PHY are vendor IP (rtl/controller/VENDOR.md)
 // and the endpoint is the other package. The DMA engine moves data between the
@@ -37,7 +39,8 @@ module pcie_link #(
     parameter int unsigned TRAIN_LAT = 64,      // cycles from link enable to link up
     parameter int unsigned EP_WORDS  = 4096,    // the endpoint model's memory, doublewords
     parameter int unsigned GEN       = 6,
-    parameter int unsigned LANES     = 16
+    parameter int unsigned LANES     = 16,
+    parameter bit          EXT_EP    = 1'b0      // the endpoint is outside, on the bl_* ports
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -56,18 +59,48 @@ module pcie_link #(
     output logic [7:0]  hbm_wmask_o,
     input  logic        hbm_rsp_i,
     input  logic [63:0] hbm_rdata_i,
+    // the board link to an outside endpoint (EXT_EP; docs/board-link.md)
+    output logic        bl_link_up_o,
+    output logic        bl_ep_rst_o,
+    output logic        bl_req_valid_o,
+    input  logic        bl_req_ready_i,
+    output logic [1:0]  bl_req_type_o,      // 0 MRd, 1 MWr, 2 MSG
+    output logic [63:0] bl_req_addr_o,
+    output logic [63:0] bl_req_data_o,
+    input  logic        bl_cpl_valid_i,
+    input  logic [63:0] bl_cpl_data_i,
+    input  logic        bl_msg_valid_i,
+    input  logic [63:0] bl_msg_data_i,
     // telemetry
     output logic        link_up_o,
     output logic [63:0] dma_words_o
 );
-    localparam int unsigned EB = (EP_WORDS > 1) ? $clog2(EP_WORDS) : 1;
+    // ---------------- the endpoint, on the board link ----------------
+    logic        req_valid, req_ready, cpl_valid, msg_valid;
+    logic [1:0]  req_type;
+    logic [63:0] req_addr, req_data, cpl_data, msg_data;
+    logic        m_ready, m_cpl, m_msg;
+    logic [63:0] m_cpl_data, m_msg_data;
 
-    // ---------------- endpoint model ----------------
-    logic [63:0] ep_mem [EP_WORDS];
-`ifndef SYNTHESIS
-    initial for (int i = 0; i < EP_WORDS; i++) ep_mem[i] = '0;
-`endif
-    logic [63:0] ep_mbox_in, ep_mbox_out;
+    pcie_ep_model #(.EP_WORDS(EP_WORDS)) u_ep (
+        .clk(clk), .rst_n(rst_n), .link_up_i(link_up), .ep_rst_i(ep_rst),
+        .req_valid_i(req_valid && !EXT_EP), .req_ready_o(m_ready), .req_type_i(req_type),
+        .req_addr_i(req_addr), .req_data_i(req_data),
+        .cpl_valid_o(m_cpl), .cpl_data_o(m_cpl_data), .msg_valid_o(m_msg), .msg_data_o(m_msg_data)
+    );
+    assign bl_link_up_o   = link_up;
+    assign bl_ep_rst_o    = ep_rst;
+    assign bl_req_valid_o = req_valid && EXT_EP;
+    assign bl_req_type_o  = req_type;
+    assign bl_req_addr_o  = req_addr;
+    assign bl_req_data_o  = req_data;
+    assign req_ready = EXT_EP ? bl_req_ready_i : m_ready;
+    assign cpl_valid = EXT_EP ? bl_cpl_valid_i : m_cpl;
+    assign cpl_data  = EXT_EP ? bl_cpl_data_i  : m_cpl_data;
+    assign msg_valid = EXT_EP ? bl_msg_valid_i : m_msg;
+    assign msg_data  = EXT_EP ? bl_msg_data_i  : m_msg_data;
+    logic [63:0] ep_mbox_in, ep_mbox_out;     // the word sent to the endpoint, the word it sent back
+    logic        msg_pending;
 
     // ---------------- registers ----------------
     logic        link_en, ep_rst;
@@ -81,7 +114,7 @@ module pcie_link #(
     assign dma_words_o = dma_words;
 
     // ---------------- the link: LINK_LAT cycles per doubleword ----------------
-    typedef enum logic [2:0] { L_IDLE, L_WIN, L_DMA_RD, L_DMA_HBM_WR, L_DMA_HBM_RD, L_DMA_EP_WR } lst_e;
+    typedef enum logic [2:0] { L_IDLE, L_WIN, L_DMA_RD, L_DMA_HBM_WR, L_DMA_HBM_RD, L_DMA_EP_WR, L_MSG } lst_e;
     lst_e        lst;
     logic [31:0] lat_cnt;
     logic [63:0] beat;                      // the doubleword in flight
@@ -91,9 +124,21 @@ module pcie_link #(
     logic [63:0] win_wdata;
     logic        win_ok;                    // the window access has finished
 
-    function automatic logic ep_in_range(input logic [63:0] a);
-        return (a >> 3) < 64'(EP_WORDS);
-    endfunction
+    logic        sent;                      // the read is out on the link, waiting for its completion
+    wire         lat_done = lat_cnt >= 32'(LINK_LAT);
+
+    // what the link carries in each state, once the latency has passed
+    always_comb begin
+        req_valid = 1'b0; req_type = 2'd0; req_addr = '0; req_data = '0;
+        case (lst)
+            L_WIN:       begin req_valid = lat_done && !sent; req_type = win_we ? 2'd1 : 2'd0;
+                               req_addr = win_addr; req_data = win_wdata; end
+            L_DMA_RD:    begin req_valid = lat_done && !sent; req_type = 2'd0; req_addr = dma_ep; end
+            L_DMA_EP_WR: begin req_valid = lat_done; req_type = 2'd1; req_addr = dma_ep; req_data = beat; end
+            L_MSG:       begin req_valid = lat_done; req_type = 2'd2; req_data = ep_mbox_in; end
+            default: ;
+        endcase
+    end
 
     // The answer depends on the address only, never on reg_req_i: the cluster
     // holds its request until ready, so a ready that looked at the request
@@ -129,7 +174,7 @@ module pcie_link #(
             dma_busy <= 1'b0; dma_done <= 1'b0; dma_to_hbm <= 1'b0; dma_left <= '0; dma_words <= '0;
             lst <= L_IDLE; lat_cnt <= '0; beat <= '0;
             win_pending <= 1'b0; win_we <= 1'b0; win_wdata <= '0; win_ok <= 1'b0;
-            ep_mbox_in <= '0; ep_mbox_out <= '0;
+            ep_mbox_in <= '0; ep_mbox_out <= '0; msg_pending <= 1'b0; sent <= 1'b0;
         end else begin
             // link training
             if (!link_en) begin
@@ -140,17 +185,16 @@ module pcie_link #(
                 else                             train_cnt <= train_cnt + 32'd1;
             end
 
-            // the endpoint answers the mailbox: it adds one to whatever it is
-            // given, which is enough for the testbench to see the round trip
+            // the endpoint's mailbox word (a message on the link)
             if (ep_rst) ep_mbox_out <= '0;
-            else if (link_up && ep_mbox_in != 64'd0) ep_mbox_out <= ep_mbox_in + 64'd1;
+            else if (msg_valid) ep_mbox_out <= msg_data;
 
             // register writes
             if (reg_req_i && reg_we_i && reg_ready_o) begin
                 case (reg_addr_i)
                     12'h000: begin link_en <= reg_wdata_i[0]; ep_rst <= reg_wdata_i[1]; end
                     12'h008: if (reg_wdata_i[2]) dma_done <= 1'b0;
-                    12'h010: ep_mbox_in <= reg_wdata_i;
+                    12'h010: begin ep_mbox_in <= reg_wdata_i; msg_pending <= 1'b1; end
                     12'h020: win_addr <= reg_wdata_i;
                     12'h030: dma_ep  <= reg_wdata_i;
                     12'h038: dma_hbm <= reg_wdata_i;
@@ -179,7 +223,9 @@ module pcie_link #(
             end
 
             case (lst)
-                L_IDLE: if (dma_busy && link_up && dma_left != 64'd0 && !win_pending) begin
+                L_IDLE: if (msg_pending && link_up && !win_pending) begin
+                    lst <= L_MSG; lat_cnt <= '0; msg_pending <= 1'b0;
+                end else if (dma_busy && link_up && dma_left != 64'd0 && !win_pending) begin
                     lst     <= dma_to_hbm ? L_DMA_RD : L_DMA_HBM_RD;
                     lat_cnt <= '0;
                 end else if (dma_busy && dma_left == 64'd0) begin
@@ -187,24 +233,30 @@ module pcie_link #(
                     dma_done <= 1'b1;
                 end
 
-                L_WIN: if (lat_cnt >= 32'(LINK_LAT)) begin        // the link latency
-                    if (win_we) begin
-                        if (ep_in_range(win_addr)) ep_mem[win_addr[EB+2:3]] <= win_wdata;
-                        beat <= win_wdata;
-                    end else begin
-                        beat <= ep_in_range(win_addr) ? ep_mem[win_addr[EB+2:3]] : 64'd0;
-                    end
-                    win_pending <= 1'b0;
-                    win_ok      <= 1'b1;
-                    lst         <= L_IDLE;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                L_MSG: if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
+                       else if (req_ready) lst <= L_IDLE;
+
+                // the window: a write is done when the endpoint takes it, a read when it completes
+                L_WIN: if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
+                       else if (win_we) begin
+                           if (req_ready) begin
+                               beat <= win_wdata; win_pending <= 1'b0; win_ok <= 1'b1; lst <= L_IDLE;
+                           end
+                       end else begin
+                           if (req_valid && req_ready) sent <= 1'b1;
+                           if (cpl_valid && (sent || (req_valid && req_ready))) begin
+                               beat <= cpl_data; sent <= 1'b0; win_pending <= 1'b0; win_ok <= 1'b1; lst <= L_IDLE;
+                           end
+                       end
 
                 // endpoint -> HBM
-                L_DMA_RD: if (lat_cnt >= 32'(LINK_LAT)) begin
-                    beat    <= ep_in_range(dma_ep) ? ep_mem[dma_ep[EB+2:3]] : 64'd0;
-                    lst     <= L_DMA_HBM_WR;
-                    lat_cnt <= '0;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                L_DMA_RD: if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
+                          else begin
+                              if (req_valid && req_ready) sent <= 1'b1;
+                              if (cpl_valid && (sent || (req_valid && req_ready))) begin
+                                  beat <= cpl_data; sent <= 1'b0; lst <= L_DMA_HBM_WR; lat_cnt <= '0;
+                              end
+                          end
                 L_DMA_HBM_WR: if (hbm_rsp_i) begin
                     dma_ep    <= dma_ep + 64'd8;
                     dma_hbm   <= dma_hbm + 64'd8;
@@ -219,14 +271,14 @@ module pcie_link #(
                     lst     <= L_DMA_EP_WR;
                     lat_cnt <= '0;
                 end
-                L_DMA_EP_WR: if (lat_cnt >= 32'(LINK_LAT)) begin
-                    if (ep_in_range(dma_ep)) ep_mem[dma_ep[EB+2:3]] <= beat;
-                    dma_ep    <= dma_ep + 64'd8;
-                    dma_hbm   <= dma_hbm + 64'd8;
-                    dma_left  <= dma_left - 64'd8;
-                    dma_words <= dma_words + 64'd1;
-                    lst       <= L_IDLE;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                L_DMA_EP_WR: if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
+                             else if (req_ready) begin
+                                 dma_ep    <= dma_ep + 64'd8;
+                                 dma_hbm   <= dma_hbm + 64'd8;
+                                 dma_left  <= dma_left - 64'd8;
+                                 dma_words <= dma_words + 64'd1;
+                                 lst       <= L_IDLE;
+                             end
 
                 default: lst <= L_IDLE;
             endcase
