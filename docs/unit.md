@@ -4,21 +4,25 @@
 the number of lanes `NL` (16 on the die; simulated at 2 and 4).
 
 * **Controllers**: NL + 1 BriansRISCV harts (RV64GC, M/S/U, Sv39), each a tile
-  with its write-through L1D (`rtl/controller`, vendored from BriansRISCV, see
-  `rtl/controller/VENDOR.md`). Hart 0 is the unit controller, hart k + 1 lane
+  with an 8 KB L1I and an 8 KB write-through L1D (`rtl/controller`, vendored
+  from BriansRISCV, the L1I from BriansChip, see `rtl/controller/VENDOR.md`). Hart 0 is the unit controller, hart k + 1 lane
   controller k. In simulation they are built 2-wide with a 32-entry ROB
   (`CTRL_VFLAGS`), close to the spec's small in-order controllers.
 * **Lanes**: NL lanes of 16 workers (`docs/lane.md`). Lane k's registers are at
   `0x2000_0000 + (k << 20)`; its doorbells raise PLIC source `2 + k`; its
   workers' hart ids are `NL + 1 + 16k + w`.
 * **Unit memory**: the 8 MB unit RAM at `0x8000_0000` and the unit's HBM
-  partition at `0x1_0000_0000` (256 MB on the die, `UNIT_HBM_MB` in
-  simulation, 64 by default). Both are behavioral here and treated alike: the
-  L1Ds cache both, page tables may live in either, lanes cache both. (This
-  partition is still modelled inside the unit; the die's shared HBM, through
-  the mega-lane cache, is on the unit's die port, below.) The
+  partition at `0x1_0000_0000` (255 MB on the die, `UNIT_HBM_MB` in
+  simulation, 64 by default). Page tables and code may live in either, and lanes
+  cache both. A unit simulated on its own keeps the partition as behavioral
+  memory, cached by the L1Ds like the RAM. On the die (`HBM_VIA_DIE`, or
+  `make unit-test-hbm` here) it is the unit's slice of the die's HBM, reached over
+  the die port through the row's mega-lane cache, which does the data caching
+  ([`die.md`](die.md)). The die's shared HBM is also
+  on the unit's die port, below. The
   controllers share one round-robin bus (one access per cycle; stores
-  broadcast to every L1D; atomics done in the bus). The lanes' refill ports
+  broadcast to every L1, which update (L1D) or drop (L1I) the line; atomics done
+  in the bus). The lanes' refill ports
   read a whole line in `MEM_LAT` cycles; a lane's line write takes the bus for
   16 cycles, one doubleword each, broadcast to the L1Ds like a store. So
   controllers always see what lanes wrote back. Lane caches are not snooped:
@@ -85,6 +89,19 @@ are correct, with the job and its results in HBM. 136 million cycles; all 448
 million controller instructions, OpenSBI and kernel included, checked one by
 one against the reference model.
 
+**With the partition on the die** (`make unit-linux-hbm`, log in
+[`docs/logs/unit-linux-die-hbm-boot.log`](logs/unit-linux-die-hbm-boot.log)): the
+same image, 3 controllers and 2 lanes, with the 64 MB behind the die port, so
+most of what the kernel allocates, page tables and all user code come over it.
+It boots to the shell in 18.5 s of kernel time, against under 2 s with the
+partition inside the unit: the L1Ds do not cache the partition, so every load and
+store there is a die-port access. Every controller instruction was checked
+against the model up to there. The run was stopped while the shell was writing a
+1 MB file, before its lane jobs; `make unit-test-hbm` covers those on bare metal.
+
+The two results above and below are from before the controllers had instruction
+caches; this one and the bare-metal tests are with them.
+
 **Full unit** (`make unit-linux-full`, log in
 [`docs/logs/unit16-linux-boot.log`](logs/unit16-linux-boot.log), run on a
 MacBook Air M5 in about 24 hours): SMP Linux on all 17 controllers (`smp:
@@ -103,5 +120,7 @@ UNIT_LANES=16`: 94 thousand cycles, 1.2 million controller instructions).
 | Target | What runs |
 |---|---|
 | `make unit-lint` | the full unit (16 lanes, 17 controllers) under Verilator `-Wall`: unit, lane and worker RTL clean |
-| `make unit-test [UNIT_LANES=16]` | `sw/unit/unit_test.S`: every lane controller drives its own lane at the same time, twice (stop, reset, restart; the second job and its results in HBM); the unit controller checks loads, stores, AMOs and LR/SC at both ends of HBM; checking all 16 results, doorbell values and W1C; every controller instruction in lockstep with the reference model, lane write-backs mirrored into the model memory |
+| `make unit-test [UNIT_LANES=16]` | `sw/unit/unit_test.S`: every lane controller drives its own lane at the same time, twice (stop, reset, restart; the second job and its results in HBM); the unit controller checks loads, stores, AMOs and LR/SC at both ends of HBM; every controller adds to shared counters there with LR/SC and AMOs, runs code from there, and the unit controller rewrites code there and runs S mode with its page table there; checking all 16 results, doorbell values and W1C; every controller instruction in lockstep with the reference model, lane write-backs mirrored into the model memory |
+| `make unit-test-hbm` | the same program with the partition on the die, at two die-port latencies ([`die.md`](die.md)) |
+| `make unit-linux-hbm` | the Linux boot below with the partition on the die |
 | `make unit-linux` | boots SMP Linux on the unit and, from the shell, runs lanerun on two lanes at once (two processes), then on all lanes from one process |

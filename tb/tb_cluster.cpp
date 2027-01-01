@@ -70,6 +70,9 @@ int main(int argc, char** argv) {
     t->load_en_i = 0; t->load_addr_i = 0; t->load_data_i = 0; t->tohost_addr_i = 0;
     t->uart_rx_valid_i = 0; t->uart_rx_data_i = 0;
     t->ext_ready_i = 0; t->ext_rdata_i = 0;
+#ifndef WITH_PCIE
+    t->unit_irq_i = 0; t->pcie_irq_i = 0;
+#endif
     tick();
 
     for (auto& b : bins) {

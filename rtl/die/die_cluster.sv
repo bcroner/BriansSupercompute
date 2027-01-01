@@ -5,17 +5,18 @@
 //   * NH tiles (RV64GC, M/S/U, Sv39, write-through L1D) on one round-robin bus,
 //     as in a unit: stores broadcast to every L1D, atomics done in the bus.
 //   * RAM, RAM_BYTES at 0x8000_0000 (behavioral; preloaded before reset).
-//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000 (with console input), PLIC
-//     0x0C00_0000 (source 1 the UART), finisher 0x0010_0000 and an optional
-//     tohost word -- what Linux needs on top of the harts and RAM.
+//   * PLIC 0x0C00_0000: source 1 the UART, 2 the units' events (docs/die.md), 3 the
+//     PCIe link (host cluster).
+//   * CLINT 0x0200_0000, 16550 UART 0x1000_0000 (console in and out), finisher 0x0010_0000 and an
+//     optional tohost word.
 //   * PCIe root-complex registers at 0x2000_0000 (4 KB) on the host cluster
 //     (HAS_PCIE), routed off the cluster like the die port.
 //   * Die port: every address from EXT_BASE (0x40_0000_0000) up goes to the die
 //     fabric (docs/die.md: HBM, unit control windows, die information),
 //     uncached, one doubleword at a time, the waiting tile holding its grant.
 //
-// Runs bare metal or Linux (docs/die.md: the host cluster a distro, the
-// die-controller cluster a StripperOS micro profile).
+// Runs bare metal (make die-getfactors) and Linux (make die-linux on the die,
+// make cluster-linux on its own).
 /* verilator lint_off UNUSEDSIGNAL */
 /* verilator lint_off LATCH */
 module die_cluster
@@ -34,6 +35,8 @@ module die_cluster
     input  logic [63:0] load_addr_i,
     input  logic [63:0] load_data_i,
     input  logic [63:0] tohost_addr_i,
+    input  logic        unit_irq_i,
+    input  logic        pcie_irq_i,
     output logic        exit_valid_o,
     output logic [63:0] exit_val_o,
     output logic        uart_tx_valid_o,
@@ -78,10 +81,6 @@ module die_cluster
     endfunction
 
     // ---------------- tiles ----------------
-    logic [XLEN-1:0] imem_addr  [NH];
-    logic [31:0]     imem_rdata [NH][DECODE_WIDTH+1];
-    logic [XLEN-1:0] imem2_addr  [NH];
-    logic [31:0]     imem2_rdata [NH];
     logic [NH-1:0]   t_req, t_we, t_line, t_gnt, t_amo;
     logic [4:0]      t_amo_f5 [NH];
     logic [NH-1:0]   resv_valid;
@@ -119,10 +118,6 @@ module die_cluster
             ) u_tile (
                 .clk           (clk),
                 .rst_n         (rst_n),
-                .imem_addr_o   (imem_addr[gt]),
-                .imem_rdata_i  (imem_rdata[gt]),
-                .imem2_addr_o  (imem2_addr[gt]),
-                .imem2_rdata_i (imem2_rdata[gt]),
                 .bus_req_o     (t_req[gt]),
                 .bus_we_o      (t_we[gt]),
                 .bus_line_o    (t_line[gt]),
@@ -138,6 +133,8 @@ module die_cluster
                 .snoop_addr_i  (snoop_addr),
                 .snoop_wdata_i (snoop_wdata),
                 .snoop_wmask_i (snoop_wmask),
+                .inval_valid_i (1'b0),
+                .inval_addr_i  (64'd0),
                 .irq_msip_i    (msip[gt]),
                 .irq_mtip_i    (mtime >= mtimecmp[gt]),
                 .irq_meip_i    (meip[gt]),
@@ -149,21 +146,6 @@ module die_cluster
             );
         end
     endgenerate
-
-    always_comb begin
-        for (int i = 0; i < NH; i++) begin
-            logic [63:0] a2, d2;
-            for (int j = 0; j < DECODE_WIDTH + 1; j++) begin
-                logic [63:0] a, d;
-                a = imem_addr[i] + 64'(4 * j);
-                d = in_ram(a) ? mem[widx(a)] : 64'd0;
-                imem_rdata[i][j] = a[2] ? d[63:32] : d[31:0];
-            end
-            a2 = imem2_addr[i];
-            d2 = in_ram(a2) ? mem[widx(a2)] : 64'd0;
-            imem2_rdata[i] = a2[2] ? d2[63:32] : d2[31:0];
-        end
-    end
 
     // ---------------- bus arbitration, with the die port (as in rtl/unit/unit.sv) ----------------
     typedef enum logic [1:0] { X_IDLE, X_WAIT, X_DONE } xst_t;
@@ -179,7 +161,7 @@ module die_cluster
         g          = rr;
         x_start    = 1'b0;
         x_done_gnt = 1'b0;
-        if (xst == X_DONE && t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we) begin
+        if (xst == X_DONE && t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we && !t_line[x_core]) begin
             any        = 1'b1;
             g          = x_core;
             x_done_gnt = 1'b1;
@@ -188,7 +170,7 @@ module die_cluster
                 int unsigned k;
                 logic        ext;
                 k   = (int'(rr) + i) % NH;
-                ext = in_ext(t_addr[k]) && !t_amo[k];
+                ext = in_ext(t_addr[k]) && !t_amo[k] && !t_line[k];   // no code out there: a line reads zeros
                 if (!any && !x_start && t_req[k] && !(ext && xst != X_IDLE)) begin
                     if (ext) begin x_start = 1'b1; g = CB'(k); end
                     else     begin any     = 1'b1; g = CB'(k); end
@@ -210,7 +192,7 @@ module die_cluster
                     x_wdata <= t_wdata[g]; x_wmask <= t_wmask[g];
                 end
                 X_WAIT: if (ext_ready_i) begin xst <= X_DONE; x_rdata <= ext_rdata_i; end
-                X_DONE: if (x_done_gnt || !(t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we))
+                X_DONE: if (x_done_gnt || !(t_req[x_core] && t_addr[x_core] == x_addr && t_we[x_core] == x_we && !t_line[x_core]))
                     xst <= X_IDLE;
                 default: xst <= X_IDLE;
             endcase
@@ -244,24 +226,17 @@ module die_cluster
     endfunction
 
     wire uart_sel = any && !t_line[g] && ga >= UART && ga < UART + 64'h8;
-    wire plic_sel = any && !t_line[g] && ga >= PLIC && ga < PLIC + 64'h400_0000;
-
-    logic [31:1] plic_src;
-    always_comb begin
-        plic_src    = '0;
-        plic_src[1] = uart_irq;                 // the console, as in a unit
-    end
-
-    plic #(.NSRC(31), .NHART(NH)) u_plic (
-        .clk(clk), .rst_n(rst_n), .req_i(plic_sel), .we_i(t_we[g]), .off_i(ga[25:0]),
-        .wdata_i(t_wdata[g]), .mask_i(t_wmask[g]), .rdata_o(plic_rdata),
-        .src_i(plic_src), .meip_o(meip), .seip_o(seip)
-    );
-
     uart16550 u_uart (
         .clk(clk), .rst_n(rst_n), .req_i(uart_sel), .we_i(t_we[g]), .wdata_i(t_wdata[g]), .mask_i(t_wmask[g]),
         .rdata_o(uart_rdata), .irq_o(uart_irq), .tx_valid_o(uart_tx_valid_o), .tx_data_o(uart_tx_data_o),
         .rx_valid_i(uart_rx_valid_i), .rx_data_i(uart_rx_data_i), .rx_ready_o(uart_rx_ready_o)
+    );
+
+    wire plic_sel = any && !t_line[g] && ga >= PLIC && ga < PLIC + 64'h400_0000;
+    plic #(.NSRC(31), .NHART(NH)) u_plic (
+        .clk(clk), .rst_n(rst_n), .req_i(plic_sel), .we_i(t_we[g]), .off_i(ga[25:0]), .wdata_i(t_wdata[g]),
+        .mask_i(t_wmask[g]), .rdata_o(plic_rdata), .src_i({28'd0, pcie_irq_i, unit_irq_i, uart_irq}),
+        .meip_o(meip), .seip_o(seip)
     );
 
     // ---------------- atomics ----------------

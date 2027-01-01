@@ -8,7 +8,8 @@
 #      host put at 0x8002_0000, waits for every doorbell, cleans the lanes,
 #   4. picks a satisfying assignment from the workers' results, if any,
 #   5. writes it to its slot in HBM, flushes that line out of the mega-lane
-#      cache, puts it in MBOX_OUT and stops through the finisher.
+#      cache, answers the host through its HBM partition, puts it in MBOX_OUT
+#      and stops through the finisher.
 # The lane controllers (harts 1 .. NL), meanwhile, each read the instance from
 # HBM themselves (so NL + 1 controllers contend for the unit's die port while
 # the lanes run) and leave a checksum; hart 0 checks every one against its own
@@ -180,26 +181,39 @@ _start:
     addi  t2, t2, 1
     blt   t2, t3, 9b
 
-    # 4b. this unit's own HBM partition (spec 5.3): write a signature into it
-    # through the mega-lane cache, read it back, and flush it out so the host
-    # can check from the die side that every unit wrote its own partition and
-    # nobody else's. HBM_OFF (die register 0x38) says where the partition is.
+    # 4b. this unit's own HBM partition (spec 5.3), through the mega-lane cache:
+    # a signature, read back and flushed out to HBM (HBM_OFF says where it is)
     li    t0, 0x100000000          # the unit's window on its partition
     ld    t1, 0x20(s11)            # UNIT_ID
     li    t2, 0xC0FFEE00
     add   t2, t2, t1               # signature: 0xC0FFEE00 + unit id
-    sd    t2, 0(t0)
+    sd    t2, 32(t0)
     fence rw, rw
-    ld    t3, 0(t0)                # read it back through the die port
-    bne   t3, t2, part_bad
-    ld    t0, 0x38(s11)            # HBM_OFF: this partition's offset in die HBM
-    sd    t0, 0x18(s11)            # ML_FLUSH: push the line out to HBM
-    j     5f
-part_bad:
+    ld    t3, 32(t0)               # read it back through the die port
+    beq   t3, t2, 5f
     addi  s5, s5, 1                # counts as a failure, like a checksum mismatch
+5:  ld    t0, 0x38(s11)            # HBM_OFF: this partition's offset in die HBM
+    sd    t0, 0x18(s11)            # ML_FLUSH: push the line out to HBM
+
+    # 4c. the console, both ways: "ok", then whatever character the host sent
+    li    t0, 0x10000000           # the unit's 16550
+    li    t1, 'o'
+    sb    t1, 0(t0)
+    li    t1, 'k'
+    sb    t1, 0(t0)
+    fence iorw, iorw
+6:  lbu   t1, 5(t0)                # LSR, data ready
+    andi  t1, t1, 1
+    beqz  t1, 6b
+    fence iorw, iorw
+    lbu   t1, 0(t0)
+    fence iorw, iorw
+    sb    t1, 0(t0)
+    li    t1, 10
+    sb    t1, 0(t0)
+    fence iorw, iorw
 
     # 5. report: HBM slot J_RESULTS + 8 * UNIT_ID, flushed to HBM; mailbox; finisher
-5:
     ld    t0, 0x20(s11)            # UNIT_ID
     slli  t0, t0, 3
     li    t1, 0x20000
@@ -218,6 +232,35 @@ part_bad:
     sd    s8, 0(t1)
     sd    a2, 8(t1)
     sd    t0, 0x18(s11)            # ML_FLUSH
+    # answer the host in the partition: its token through the function it put
+    # there (so this controller runs code from its partition), and the result;
+    # then try the neighbour's partition through the shared window, which the
+    # die refuses (the read gives 0, the write lands nowhere)
+    li    t3, 0x100000000
+    mv    s9, a1
+    ld    a0, 0(t3)
+    li    t1, 0x100001000
+    fence.i
+    jalr  t1
+    mv    a1, s9
+    li    t3, 0x100000000
+    sd    a0, 16(t3)
+    sd    a1, 8(t3)
+    ld    t0, 0x20(s11)            # UNIT_ID
+    addi  t0, t0, 1
+    ld    t1, 0x28(s11)            # NUM_UNITS
+    bltu  t0, t1, 31f
+    li    t0, 0
+31: ld    t1, 0x48(s11)            # bytes per partition
+    mul   t0, t0, t1
+    ld    t1, 0x40(s11)            # where the partitions start
+    add   t0, t0, t1
+    add   t0, t0, s10              # the neighbour's partition, through the shared window
+    li    t1, 0xBAD
+    sd    t1, 40(t0)
+    ld    t1, 0(t0)
+    sd    t1, 24(t3)
+    fence rw, rw
     sd    a1, 0x08(s11)            # MBOX_OUT
     fence iorw, iorw
     li    t1, FINISHER

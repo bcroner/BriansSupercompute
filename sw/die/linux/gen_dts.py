@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Device tree for one of the die's clusters (spec 6.1 and 6.2).
+"""Device tree for one of the die's clusters running Linux (spec 6.1, 7.5): the
+host cluster or the die controllers.
 
-    gen_dts.py host|dctrl NH RAM_MB [NUM_UNITS] > cluster.dts
+    gen_dts.py host|dctrl HARTS RAM_MB [INITRD_START INITRD_END] > cluster.dts
 
-Both clusters are the same hardware (rtl/die/die_cluster.sv): NH BriansRISCV
-harts, RAM at 0x8000_0000, CLINT, PLIC (source 1 the console) and a 16550 at
-0x1000_0000. The host cluster also has the PCIe root complex at 0x2000_0000 and
-is the one that reaches the die fabric; both reach it, but only the host drives
-it in the spec's division of work.
+The cluster has NH BriansRISCV harts, its own RAM at 0x8000_0000, a CLINT, a
+PLIC, a 16550 UART and a finisher (power off). The die's windows (HBM, unit
+control windows, die information) and, on the host, the PCIe root complex
+belong to the drivers (driver/bsc_die.c, pcie_rc/brians_pcie_rc.c). The die controllers watch their
+units by polling, so their node has no interrupt. With INITRD_START the
+initramfs is loaded there by the testbench, beside the kernel (build-job.sh);
+without it, it is in the kernel image (build.sh).
 
-The die fabric windows (HBM, the unit control windows, the die information
-window) are not memory and are not given to Linux as such: they are described
-as nodes so user space can find them and map them through /dev/mem, the way the
-unit's lanerun maps the lane registers.
-
-swiotlb=noforce: nothing here DMAs, and the fabric windows sit above 4 GB, so
-the kernel would otherwise carve bounce buffers out of cluster RAM.
+threads-max and swiotlb as for the unit (sw/unit/linux/gen_dts.py).
 """
 import sys
 
-profile = sys.argv[1] if len(sys.argv) > 1 else "host"
-nh = int(sys.argv[2]) if len(sys.argv) > 2 else 4
-ram = (int(sys.argv[3]) if len(sys.argv) > 3 else 32) << 20
-num_units = int(sys.argv[4]) if len(sys.argv) > 4 else 4
-
+name, nh, ram_mb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+initrd = ""
+if len(sys.argv) > 5:
+    initrd = f"""
+        linux,initrd-start = <0x0 0x{int(sys.argv[4], 0):08x}>;
+        linux,initrd-end = <0x0 0x{int(sys.argv[5], 0):08x}>;"""
+ram = ram_mb << 20
 cpus, clint, plic = [], [], []
 for h in range(nh):
     cpus.append(f"""        cpu{h}: cpu@{h} {{
@@ -43,51 +42,34 @@ for h in range(nh):
         }};""")
     clint.append(f"&cpu{h}_intc 3 &cpu{h}_intc 7")
     plic.append(f"&cpu{h}_intc 11 &cpu{h}_intc 9")
-
-# the die fabric, as seen from a cluster (docs/die.md)
-fabric = f"""
-        die-info@30000000000 {{
-            compatible = "bcroner,supercompute-die-info";
-            reg = <0x300 0x00000000 0x0 0x1000>;
-        }};
-
-        unit-control@10000000000 {{
-            compatible = "bcroner,supercompute-unit-control";
-            reg = <0x100 0x00000000 0x{num_units:x} 0x00000000>;   /* unit u at + (u << 32) */
-        }};
-
-        die-hbm@4000000000 {{
-            compatible = "bcroner,supercompute-die-hbm";
-            reg = <0x40 0x00000000 0x10 0x00000000>;
-        }};"""
-
+irq = """
+            interrupts = <2>;""" if name == "host" else ""
 pcie = """
         pcie-rc@20000000 {
             compatible = "bcroner,supercompute-pcie-rc";
             reg = <0x0 0x20000000 0x0 0x1000>;
-        };"""
-
-model = ("BriansSupercompute die, host cluster" if profile == "host"
-         else "BriansSupercompute die, controller cluster")
-nl_ = "\n"
+            interrupts = <3>;
+        };
+""" if name == "host" else ""
+nl = "\n"
 print(f"""/dts-v1/;
 
 / {{
     #address-cells = <2>;
     #size-cells = <2>;
-    compatible = "bcroner,brians-supercompute-{profile}";
-    model = "{model}, {nh} harts";
+    compatible = "bcroner,brians-supercompute-{name}";
+    model = "BriansSupercompute die, {name} cluster, {nh} harts";
 
     chosen {{
         bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce";
-        stdout-path = "/soc/serial@10000000";
+        stdout-path = "/soc/serial@10000000";{initrd}
     }};
 
     cpus {{
         #address-cells = <1>;
         #size-cells = <0>;
         timebase-frequency = <10000000>;
-{nl_.join(cpus)}
+{nl.join(cpus)}
     }};
 
     memory@80000000 {{
@@ -95,16 +77,34 @@ print(f"""/dts-v1/;
         reg = <0x0 0x80000000 0x0 0x{ram:08x}>;
     }};
 
+    poweroff {{
+        compatible = "syscon-poweroff";
+        regmap = <&finisher>;
+        offset = <0>;
+        value = <0x5555>;
+    }};
+
     soc {{
         #address-cells = <2>;
         #size-cells = <2>;
         compatible = "simple-bus";
+        interrupt-parent = <&plic>;
         ranges;
 
         clint@2000000 {{
             compatible = "sifive,clint0", "riscv,clint0";
             reg = <0x0 0x02000000 0x0 0x10000>;
             interrupts-extended = <{' '.join(clint)}>;
+        }};
+
+        serial@10000000 {{
+            compatible = "ns16550a";
+            reg = <0x0 0x10000000 0x0 0x100>;
+            clock-frequency = <10000000>;
+            current-speed = <115200>;
+            reg-shift = <0>;
+            reg-io-width = <1>;
+            interrupts = <1>;
         }};
 
         plic: interrupt-controller@c000000 {{
@@ -117,16 +117,15 @@ print(f"""/dts-v1/;
             interrupts-extended = <{' '.join(plic)}>;
         }};
 
-        serial@10000000 {{
-            compatible = "ns16550a";
-            reg = <0x0 0x10000000 0x0 0x100>;
-            clock-frequency = <10000000>;
-            current-speed = <115200>;
-            reg-shift = <0>;
-            reg-io-width = <1>;
-            interrupt-parent = <&plic>;
-            interrupts = <1>;
+        finisher: finisher@100000 {{
+            compatible = "sifive,test0", "syscon";
+            reg = <0x0 0x00100000 0x0 0x1000>;
         }};
-{pcie if profile == "host" else ""}{fabric}
-    }};
+
+        units@4000000000 {{
+            compatible = "bcroner,supercompute-units";
+            reg = <0x40 0x0 0x10 0x0>, <0x100 0x0 0x100 0x0>, <0x200 0x0 0x0 0x1000>, <0x300 0x0 0x0 0x1000>;
+            reg-names = "hbm", "units", "broadcast", "info";{irq}
+        }};
+{pcie}    }};
 }};""")

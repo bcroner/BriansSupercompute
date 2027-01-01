@@ -19,15 +19,25 @@
  *                   (direction 1 endpoint to HBM, 2 HBM to endpoint);
  *                   reads back "busy", "done" or "idle"
  *
+ * and, for programs, /dev/bscpcie (../driver/bsc_die.h): the same through ioctl,
+ * pread and pwrite, with a DMA call that sleeps until the engine's interrupt.
+ *
  * Writes are serialised on one mutex: the block does one transfer at a time.
  */
+#include <linux/completion.h>
 #include <linux/delay.h>
+#include <linux/fs.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/uaccess.h>
+
+#include "bsc_die.h"
 
 #define RC_CTRL		0x00	/* bit 0 link enable, bit 1 endpoint reset */
 #define RC_STATUS	0x08	/* 0 up, 1 dma busy, 2 dma done, 15:8 lanes, 23:16 gen */
@@ -39,6 +49,7 @@
 #define RC_DMA_HBM	0x38
 #define RC_DMA_LEN	0x40
 #define RC_DMA_GO	0x48
+#define RC_IRQ_EN	0x50	/* bit 0: interrupt while STATUS.dma done is set */
 
 #define RC_LINK_UP	BIT(0)
 #define RC_DMA_BUSY	BIT(1)
@@ -50,6 +61,10 @@ struct brians_pcie {
 	struct device *dev;
 	void __iomem *regs;
 	struct mutex lock;	/* one transfer at a time */
+	struct completion done;	/* the DMA engine's interrupt */
+	bool dma_done;		/* a transfer has finished since the last one started */
+	u64 irqs;
+	struct miscdevice misc;
 };
 
 static u64 rc_read(struct brians_pcie *rc, u32 off)
@@ -168,13 +183,40 @@ static ssize_t window_store(struct device *dev, struct device_attribute *a, cons
 }
 static DEVICE_ATTR_RW(window);
 
+/* called with the lock held; direction 1 endpoint to HBM, 2 HBM to endpoint */
+static int rc_dma_start(struct brians_pcie *rc, u64 ep, u64 hbm, u64 bytes, u64 dir)
+{
+	if (rc_read(rc, RC_STATUS) & RC_DMA_BUSY)
+		return -EBUSY;
+	WRITE_ONCE(rc->dma_done, false);
+	reinit_completion(&rc->done);
+	rc_write(rc, RC_DMA_EP, ep);
+	rc_write(rc, RC_DMA_HBM, hbm);
+	rc_write(rc, RC_DMA_LEN, bytes);
+	rc_write(rc, RC_DMA_GO, dir);
+	return 0;
+}
+
+static irqreturn_t rc_irq(int irq, void *p)
+{
+	struct brians_pcie *rc = p;
+
+	if (!(rc_read(rc, RC_STATUS) & RC_DMA_DONE))
+		return IRQ_NONE;
+	rc_write(rc, RC_STATUS, RC_DMA_DONE);
+	WRITE_ONCE(rc->irqs, rc->irqs + 1);
+	WRITE_ONCE(rc->dma_done, true);
+	complete(&rc->done);
+	return IRQ_HANDLED;
+}
+
 static ssize_t dma_show(struct device *dev, struct device_attribute *a, char *buf)
 {
 	struct brians_pcie *rc = dev_get_drvdata(dev);
 	u64 s = rc_read(rc, RC_STATUS);
 
 	return sysfs_emit(buf, "%s\n", (s & RC_DMA_BUSY) ? "busy" :
-					(s & RC_DMA_DONE) ? "done" : "idle");
+					READ_ONCE(rc->dma_done) ? "done" : "idle");
 }
 
 static ssize_t dma_store(struct device *dev, struct device_attribute *a, const char *buf,
@@ -182,6 +224,7 @@ static ssize_t dma_store(struct device *dev, struct device_attribute *a, const c
 {
 	struct brians_pcie *rc = dev_get_drvdata(dev);
 	u64 ep, hbm, bytes, dir;
+	int err;
 
 	if (sscanf(buf, "%lli %lli %lli %lli", &ep, &hbm, &bytes, &dir) != 4)
 		return -EINVAL;
@@ -193,13 +236,9 @@ static ssize_t dma_store(struct device *dev, struct device_attribute *a, const c
 		return -ENODEV;
 
 	mutex_lock(&rc->lock);
-	rc_write(rc, RC_STATUS, RC_DMA_DONE);		/* clear a previous done */
-	rc_write(rc, RC_DMA_EP, ep);
-	rc_write(rc, RC_DMA_HBM, hbm);
-	rc_write(rc, RC_DMA_LEN, bytes);
-	rc_write(rc, RC_DMA_GO, dir);
+	err = rc_dma_start(rc, ep, hbm, bytes, dir);
 	mutex_unlock(&rc->lock);
-	return len;
+	return err ? err : len;
 }
 static DEVICE_ATTR_RW(dma);
 
@@ -213,12 +252,123 @@ static struct attribute *brians_pcie_attrs[] = {
 };
 ATTRIBUTE_GROUPS(brians_pcie);
 
+/* ---------------- /dev/bscpcie ---------------- */
+
+static struct brians_pcie *to_rc(struct file *f)
+{
+	return container_of(f->private_data, struct brians_pcie, misc);
+}
+
+/* the endpoint's memory, through the window */
+static ssize_t rc_rw(struct brians_pcie *rc, char __user *buf, size_t len, loff_t *off, bool wr)
+{
+	ssize_t ret = 0;
+	size_t n;
+	u64 v;
+
+	if ((*off & 7) || (len & 7))
+		return -EINVAL;
+	mutex_lock(&rc->lock);
+	if (!rc_link_up(rc))
+		ret = -ENODEV;
+	else
+		rc_write(rc, RC_WIN_ADDR, *off);
+	for (n = 0; !ret && n < len; n += 8) {
+		if (wr) {
+			if (copy_from_user(&v, buf + n, 8))
+				ret = -EFAULT;
+			else
+				rc_write(rc, RC_WIN_DATA, v);
+		} else {
+			v = rc_read(rc, RC_WIN_DATA);
+			if (copy_to_user(buf + n, &v, 8))
+				ret = -EFAULT;
+		}
+	}
+	mutex_unlock(&rc->lock);
+	if (ret)
+		return ret;
+	*off += len;
+	return len;
+}
+
+static ssize_t rc_fread(struct file *f, char __user *buf, size_t len, loff_t *off)
+{
+	return rc_rw(to_rc(f), buf, len, off, false);
+}
+
+static ssize_t rc_fwrite(struct file *f, const char __user *buf, size_t len, loff_t *off)
+{
+	return rc_rw(to_rc(f), (char __user *)buf, len, off, true);
+}
+
+static int rc_dma_wait(struct brians_pcie *rc, const struct bsc_dma *d)
+{
+	int ret;
+
+	if (!d->len || ((d->ep | d->hbm | d->len) & 7))
+		return -EINVAL;
+	if (!rc_link_up(rc))
+		return -ENODEV;
+	mutex_lock(&rc->lock);
+	ret = rc_dma_start(rc, d->ep, d->hbm, d->len, d->to_hbm ? 1 : 2);
+	/* not interruptible: the engine cannot be stopped half way */
+	if (!ret && !wait_for_completion_timeout(&rc->done, 10 * HZ))
+		ret = -ETIMEDOUT;
+	mutex_unlock(&rc->lock);
+	return ret;
+}
+
+static long rc_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+{
+	struct brians_pcie *rc = to_rc(f);
+	void __user *up = (void __user *)arg;
+	struct bsc_link l = { };
+	struct bsc_dma d;
+	u64 v;
+	int ret;
+
+	switch (cmd) {
+	case BSC_IOC_LINK:
+		ret = rc_link_up(rc) ? 0 : rc_train(rc);
+		if (ret)
+			return ret;
+		v = rc_read(rc, RC_STATUS);
+		l.up = 1;
+		l.lanes = (v >> 8) & 0xff;
+		l.gen = (v >> 16) & 0xff;
+		return copy_to_user(up, &l, sizeof(l)) ? -EFAULT : 0;
+	case BSC_IOC_MBOX:
+		if (copy_from_user(&v, up, sizeof(v)))
+			return -EFAULT;
+		rc_write(rc, RC_MBOX_OUT, v);
+		return 0;
+	case BSC_IOC_MBOXIN:
+		v = rc_read(rc, RC_MBOX_IN);
+		return copy_to_user(up, &v, sizeof(v)) ? -EFAULT : 0;
+	case BSC_IOC_DMA:
+		if (copy_from_user(&d, up, sizeof(d)))
+			return -EFAULT;
+		return rc_dma_wait(rc, &d);
+	case BSC_IOC_PIRQS:
+		v = READ_ONCE(rc->irqs);
+		return copy_to_user(up, &v, sizeof(v)) ? -EFAULT : 0;
+	}
+	return -ENOTTY;
+}
+
+static const struct file_operations rc_fops = {
+	.read = rc_fread,
+	.write = rc_fwrite,
+	.unlocked_ioctl = rc_ioctl,
+};
+
 /* On probe: train the link and check the endpoint answers its mailbox. */
 static int brians_pcie_probe(struct platform_device *pdev)
 {
 	struct brians_pcie *rc;
 	u64 s, mbox;
-	int err, tries;
+	int err, irq, tries;
 
 	rc = devm_kzalloc(&pdev->dev, sizeof(*rc), GFP_KERNEL);
 	if (!rc)
@@ -229,6 +379,15 @@ static int brians_pcie_probe(struct platform_device *pdev)
 	if (IS_ERR(rc->regs))
 		return PTR_ERR(rc->regs);
 	platform_set_drvdata(pdev, rc);
+	init_completion(&rc->done);
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	rc_write(rc, RC_STATUS, RC_DMA_DONE);
+	err = devm_request_irq(&pdev->dev, irq, rc_irq, 0, "pcie-rc", rc);
+	if (err)
+		return err;
+	rc_write(rc, RC_IRQ_EN, 1);
 
 	err = rc_train(rc);
 	if (err) {
@@ -251,7 +410,12 @@ static int brians_pcie_probe(struct platform_device *pdev)
 		return -EIO;
 	}
 	dev_info(rc->dev, "BriansArch endpoint answered its mailbox\n");
-	return 0;
+
+	rc->misc.minor = MISC_DYNAMIC_MINOR;
+	rc->misc.name = "bscpcie";
+	rc->misc.fops = &rc_fops;
+	rc->misc.parent = &pdev->dev;
+	return misc_register(&rc->misc);
 }
 
 static const struct of_device_id brians_pcie_of_match[] = {
@@ -265,10 +429,11 @@ static struct platform_driver brians_pcie_driver = {
 		.name = "brians-pcie-rc",
 		.of_match_table = brians_pcie_of_match,
 		.dev_groups = brians_pcie_groups,
+		.suppress_bind_attrs = true,
 	},
 	.probe = brians_pcie_probe,
 };
-module_platform_driver(brians_pcie_driver);
+builtin_platform_driver(brians_pcie_driver);
 
 MODULE_DESCRIPTION("BriansSupercompute die PCIe root complex");
 MODULE_LICENSE("GPL");

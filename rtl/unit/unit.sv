@@ -1,13 +1,13 @@
 // BriansSupercompute unit (spec section 5), at NL lanes (16 on the die).
 //
-//   * NL + 1 controllers: BriansRISCV tiles (core + write-through L1D), harts
+//   * NL + 1 controllers: BriansRISCV tiles (core, L1I, write-through L1D), harts
 //     0..NL. Hart 0 is the unit controller, hart k + 1 is lane controller k.
 //     All run one SMP Linux.
 //   * NL lanes of 16 workers (rtl/lane/lane.sv). Lane k's control registers
 //     are at 0x2000_0000 + (k << 20) (4 KB used); its workers' hart ids are
 //     NL + 1 + 16k + w.
 //   * Unit RAM, 8 MB at 0x8000_0000, and the unit's HBM partition at
-//     0x1_0000_0000 (256 MB on the die), both behavioral here and treated
+//     0x1_0000_0000 (255 MB on the die), both behavioral here and treated
 //     alike: cached by the L1Ds, page tables may live in either, lanes cache
 //     both. The controllers use it
 //     through one round-robin bus (one transaction per cycle; every store is
@@ -174,10 +174,6 @@ module unit
     endfunction
 
     // ---------------- tiles ----------------
-    logic [XLEN-1:0]      imem_addr  [NUM_CORES];
-    logic [31:0]          imem_rdata [NUM_CORES][DECODE_WIDTH+1];
-    logic [XLEN-1:0]      imem2_addr  [NUM_CORES];
-    logic [31:0]          imem2_rdata [NUM_CORES];
     logic [NUM_CORES-1:0] t_req, t_we, t_line, t_gnt, t_amo;
     logic [4:0]           t_amo_f5 [NUM_CORES];
     logic [NUM_CORES-1:0] resv_valid;
@@ -200,6 +196,8 @@ module unit
     logic [63:0]          uart_rdata, plic_rdata;
     logic [CB-1:0]        rr, g;                    // bus round robin, granted tile
     logic                 any;                      // a tile is granted
+    logic                 xw_valid, xw_lane;        // a write of the partition on the die completed (xw_lane: a lane's)
+    logic [63:0]          xw_addr;                  // its address in this unit's map
     logic [63:0]          ga;                       // its address
 
     genvar gt;
@@ -210,14 +208,11 @@ module unit
                 .RAM_BASE    (RAM_BASE),
                 .RAM_BYTES   (RAM_BYTES),
                 .MEM2_BASE   (HBM_BASE),
-                .MEM2_BYTES  (HBM_LOCAL)        // the die's partition is uncached here
+                .MEM2_BYTES  (HBM_BYTES),       // page tables and code may live in the partition
+                .MEM2_DCACHE (!HBM_VIA_DIE)     // on the die the mega-lane caches its data
             ) u_tile (
                 .clk           (clk),
                 .rst_n         (rst_n),
-                .imem_addr_o   (imem_addr[gt]),
-                .imem_rdata_i  (imem_rdata[gt]),
-                .imem2_addr_o  (imem2_addr[gt]),
-                .imem2_rdata_i (imem2_rdata[gt]),
                 .bus_req_o     (t_req[gt]),
                 .bus_we_o      (t_we[gt]),
                 .bus_line_o    (t_line[gt]),
@@ -233,6 +228,8 @@ module unit
                 .snoop_addr_i  (snoop_addr),
                 .snoop_wdata_i (snoop_wdata),
                 .snoop_wmask_i (snoop_wmask),
+                .inval_valid_i (xw_valid),
+                .inval_addr_i  (xw_addr),
                 .irq_msip_i    (msip[gt]),
                 .irq_mtip_i    (mtime_eff >= mtimecmp[gt]),
                 .irq_meip_i    (meip[gt]),
@@ -244,22 +241,6 @@ module unit
             );
         end
     endgenerate
-
-    // ---------------- instruction fetch ports ----------------
-    always_comb begin
-        for (int i = 0; i < NUM_CORES; i++) begin
-            logic [63:0] a2, d2;
-            for (int j = 0; j < DECODE_WIDTH + 1; j++) begin
-                logic [63:0] a, d;
-                a = imem_addr[i] + 64'(4 * j);
-                d = in_ram(a) ? mem[widx(a)] : 64'd0;
-                imem_rdata[i][j] = a[2] ? d[63:32] : d[31:0];
-            end
-            a2 = imem2_addr[i];
-            d2 = in_ram(a2) ? mem[widx(a2)] : 64'd0;
-            imem2_rdata[i] = a2[2] ? d2[63:32] : d2[31:0];
-        end
-    end
 
     // ---------------- lanes ----------------
     typedef enum logic [1:0] { P_IDLE, P_READ, P_WRITE } pst_t;
@@ -385,12 +366,16 @@ module unit
     // X_WAIT is the access itself; an atomic in this unit's HBM partition reads
     // first and writes the result back in X_AMO_WR (the partition is this unit's
     // alone, so a read-modify-write over the die port is atomic for it);
-    // X_LINE is a lane's 128-byte line, sixteen doublewords at a time.
-    typedef enum logic [2:0] { X_IDLE, X_WAIT, X_DONE, X_AMO_WR, X_LINE } xst_t;
+    // X_LINE is a lane's 128-byte line, sixteen doublewords; X_FILL is a 64-byte
+    // instruction-cache line of the partition, eight.
+    typedef enum logic [2:0] { X_IDLE, X_WAIT, X_DONE, X_AMO_WR, X_LINE, X_FILL } xst_t;
     xst_t          xst;
     logic [CB-1:0] x_core;
     logic [63:0]   x_addr, x_uaddr, x_wdata, x_rdata, x_amo_new;
-    logic          x_we, x_amo, x_amo_wr, x_line_we;
+    logic          x_we, x_amo, x_amo_wr, x_line_we, x_fill;
+    logic [511:0]  x_fline;                     // the instruction line read
+    logic [63:0]   x_lua;                       // the lane line's address in this unit's map
+    logic          x_same;                      // the waiting tile still asks for what was fetched
     logic [4:0]    x_f5;
     logic [7:0]    x_wmask;
     logic [4:0]    x_beat;
@@ -410,6 +395,7 @@ module unit
     endfunction
 
     always_comb begin
+        x_same     = t_req[x_core] && t_addr[x_core] == x_uaddr && t_line[x_core] == x_fill;
         any        = 1'b0;
         g          = rr;
         x_start    = 1'b0;
@@ -418,7 +404,7 @@ module unit
         if (pst != P_WRITE || p_die) begin
             // the waiting tile is the one still asking for that address (x_addr
             // is the die-port address, which differs for the HBM window)
-            if (xst == X_DONE && t_req[x_core] && t_addr[x_core] == x_uaddr) begin
+            if (xst == X_DONE && x_same) begin
                 any        = 1'b1;
                 g          = x_core;
                 x_done_gnt = 1'b1;
@@ -428,8 +414,9 @@ module unit
                     logic        ext;
                     k   = (int'(rr) + i) % NUM_CORES;
                     // atomics are supported on this unit's HBM partition, not
-                    // on the rest of the die port (docs/die.md)
-                    ext = in_ext(t_addr[k]) && (!t_amo[k] || in_hbm_win(t_addr[k]));
+                    // on the rest of the die port
+                    // (docs/die.md); an instruction line only from the partition
+                    ext = in_ext(t_addr[k]) && ((!t_amo[k] && !t_line[k]) || in_hbm_win(t_addr[k]));
                     if (!any && !x_start && t_req[k] && !(ext && (xst != X_IDLE || lx_pending))) begin
                         if (ext) begin
                             x_start = 1'b1;
@@ -464,6 +451,9 @@ module unit
             x_laddr <= '0;
             x_line_we <= 1'b0;
             x_line  <= '0;
+            x_fill  <= 1'b0;
+            x_fline <= '0;
+            x_lua   <= '0;
             lx_pending <= 1'b0;
             lx_done <= 1'b0;
         end else begin
@@ -476,6 +466,7 @@ module unit
                     x_beat     <= 5'd0;
                     x_line_we  <= l_we[p_lane];
                     x_laddr    <= hbm_die_addr({l_addr[p_lane][63:7], 7'd0});
+                    x_lua      <= {l_addr[p_lane][63:7], 7'd0};
                 end else if (x_start) begin
                     x_core  <= g;
                     x_uaddr <= t_addr[g];
@@ -484,7 +475,12 @@ module unit
                     x_f5    <= t_amo_f5[g];
                     x_wdata <= t_wdata[g];
                     x_wmask <= t_wmask[g];
-                    if (t_amo[g]) begin
+                    x_fill  <= t_line[g];
+                    x_beat  <= 5'd0;
+                    if (t_line[g]) begin
+                        xst  <= X_FILL;
+                        x_we <= 1'b0;
+                    end else if (t_amo[g]) begin
                         // LR reads; SC writes if the reservation still holds; the
                         // rest read, then write in X_AMO_WR
                         x_we     <= 1'b0;
@@ -520,7 +516,7 @@ module unit
                 X_AMO_WR: if (ext_ready_i) xst <= X_DONE;
                 // the tile takes the answer; if it no longer asks (it cannot for
                 // a load or store at its ROB head) the answer is dropped
-                X_DONE: if (x_done_gnt || !(t_req[x_core] && t_addr[x_core] == x_uaddr))
+                X_DONE: if (x_done_gnt || !x_same)
                     xst <= X_IDLE;
                 X_LINE: if (ext_ready_i) begin
                     if (!x_line_we) x_line[{x_beat[3:0], 6'd0} +: 64] <= ext_rdata_i;
@@ -531,9 +527,22 @@ module unit
                         x_beat <= x_beat + 5'd1;
                     end
                 end
+                X_FILL: if (ext_ready_i) begin
+                    x_fline[{x_beat[2:0], 6'd0} +: 64] <= ext_rdata_i;
+                    x_beat <= x_beat + 5'd1;
+                    if (x_beat == 5'd7) xst <= X_DONE;
+                end
                 default: xst <= X_IDLE;
             endcase
         end
+    end
+
+    // A write of the partition as it completes on the die port: the L1Is drop the
+    // line, and other harts' LR reservations on it are lost.
+    always_comb begin
+        xw_lane  = xst == X_LINE;
+        xw_addr  = xw_lane ? x_lua + 64'({x_beat, 3'd0}) : x_uaddr;
+        xw_valid = ext_req_o && ext_we_o && ext_ready_i && (xw_lane || in_hbm_win(x_uaddr));
     end
 
     // a lane's line transfer starts when the lane port has picked one in the
@@ -544,9 +553,10 @@ module unit
     assign dbg_die_o  = {x_beat[3:0], x_amo, x_we, lx_done, lx_pending, p_die, 1'b0, pst[1:0], 1'b0, xst[2:0]};
 
     always_comb begin
-        ext_req_o   = (xst == X_WAIT) || (xst == X_AMO_WR) || (xst == X_LINE);
+        ext_req_o   = (xst == X_WAIT) || (xst == X_AMO_WR) || (xst == X_LINE) || (xst == X_FILL);
         ext_we_o    = (xst == X_AMO_WR) ? 1'b1 : (xst == X_LINE) ? x_line_we : x_we;
-        ext_addr_o  = (xst == X_LINE) ? x_laddr + 64'({x_beat, 3'd0}) : x_addr;
+        ext_addr_o  = (xst == X_LINE) ? x_laddr + 64'({x_beat, 3'd0}) :
+                      (xst == X_FILL) ? x_addr  + 64'({x_beat, 3'd0}) : x_addr;
         ext_wdata_o = (xst == X_AMO_WR) ? x_amo_new :
                       (xst == X_LINE)   ? l_wdata[p_lane][{x_beat[3:0], 6'd0} +: 64] : x_wdata;
         ext_wmask_o = (xst == X_LINE) ? (x_line_we ? l_wmask[p_lane][{x_beat[3:0], 3'd0} +: 8] : 8'd0)
@@ -678,7 +688,7 @@ module unit
         for (int w = 0; w < 8; w++) begin
             logic [63:0] la;
             la = {ga[63:6], 6'd0} + 64'(8 * w);
-            bus_rline[w*64 +: 64] = in_ram(la) ? mem[widx(la)] : 64'd0;
+            bus_rline[w*64 +: 64] = x_done_gnt ? x_fline[w*64 +: 64] : in_ram(la) ? mem[widx(la)] : 64'd0;
         end
         if (lw_v) begin
             // a lane writes back: every L1D sees it like a store
@@ -715,6 +725,9 @@ module unit
             if (lw_v)
                 for (int h = 0; h < NUM_CORES; h++)
                     if (resv_line[h] == lw_a[63:6]) resv_valid[h] <= 1'b0;
+            if (xw_valid)
+                for (int h = 0; h < NUM_CORES; h++)
+                    if ((xw_lane || h != int'(x_core)) && resv_line[h] == xw_addr[63:6]) resv_valid[h] <= 1'b0;
             if (any && t_amo[g]) begin
                 if (t_amo_f5[g] == AMO_LR) begin
                     resv_valid[g] <= in_ram(ga) || in_hbm_win(ga);

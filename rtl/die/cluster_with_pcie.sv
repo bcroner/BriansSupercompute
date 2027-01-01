@@ -49,7 +49,7 @@ module cluster_with_pcie #(
         return a >= PCIE_BASE && a < PCIE_BASE + 64'h1000;
     endfunction
 
-    logic        pcie_req, pcie_ready;
+    logic        pcie_req, pcie_ready, pcie_irq;
     logic [63:0] pcie_rdata;
     logic [7:0]  dma_wmask_unused;
     logic [63:0] dma_words_unused;
@@ -70,6 +70,7 @@ module cluster_with_pcie #(
         .clk(clk), .rst_n(rst_n),
         .load_en_i(load_en_i), .load_addr_i(load_addr_i), .load_data_i(load_data_i),
         .tohost_addr_i(tohost_addr_i),
+        .unit_irq_i(1'b0), .pcie_irq_i(pcie_irq),
         .exit_valid_o(exit_valid_o), .exit_val_o(exit_val_o),
         .uart_tx_valid_o(uart_tx_valid_o), .uart_tx_data_o(uart_tx_data_o),
         .uart_rx_valid_i(uart_rx_valid_i), .uart_rx_data_i(uart_rx_data_i),
@@ -85,6 +86,6 @@ module cluster_with_pcie #(
         .hbm_req_o(dma_req_o), .hbm_we_o(dma_we_o), .hbm_addr_o(dma_addr_o),
         .hbm_wdata_o(dma_wdata_o), .hbm_wmask_o(dma_wmask_unused),
         .hbm_rsp_i(dma_rsp_i), .hbm_rdata_i(dma_rdata_i),
-        .link_up_o(link_up_o), .dma_words_o(dma_words_unused)
+        .irq_o(pcie_irq), .link_up_o(link_up_o), .dma_words_o(dma_words_unused)
     );
 endmodule : cluster_with_pcie

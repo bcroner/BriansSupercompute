@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Two runs of the whole die.
-//
-//   make die-getfactors   the 3SAT job, below.
-//   make die-linux        Linux on the clusters (spec 6.1, 6.2): with
-//                         +hostbin=FILE@ADDR (and +dctrlbin=) the testbench
-//                         loads those binaries into the clusters' RAM instead
-//                         of the bare-metal programs, releases reset, prints
-//                         both consoles, types +input once +input_after has
-//                         been printed, and passes when +pass_on appears.
-//
-// The 3SAT job (make die-getfactors): the testbench only preloads
+// The whole die, end to end (make die-getfactors): the testbench only preloads
 // the host's and die controllers' programs and releases reset. From there the
 // host loads every unit, puts the 3SAT instance in HBM, the die controllers
 // hand out partitions per mega-lane, the units read the instance through
@@ -34,64 +24,63 @@
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    setvbuf(stdout, nullptr, _IOLBF, 0);         // the Linux run takes most of an hour: show it as it goes
     std::string dir = "build/die";
     uint64_t maxcycles = 20000000;
     bool verbose = false;
-    // Linux mode
-    std::string hostbin, dctrlbin, input, input_after, pass_on;
-    uint64_t hostbin_at = 0x80000000ull, dctrlbin_at = 0x80000000ull;
+    // Linux on the clusters (make die-linux): raw images FILE@ADDR loaded into a
+    // cluster's RAM in place of its bare-metal ELF; the run ends when the host
+    // powers off (its finisher) and its user space must have printed PASS.
+    // With +pass_on=TEXT the images are a shell instead (make die-linux-shell):
+    // +input is typed on the host's console once +input_after has been printed,
+    // and the run passes when either console has printed TEXT.
+    std::vector<std::pair<std::string, uint64_t>> host_bins, dctrl_bins;
+    bool linux_run = false;
+    std::string input, input_after, pass_on;
     auto unescape = [](const std::string& v) {
         std::string r;
-        for (size_t i = 0; i < v.size(); i++) {
-            if (v[i] == '\\' && i + 1 < v.size()) {
-                char c = v[++i];
-                r += (c == 'n') ? '\n' : (c == 'r') ? '\r' : (c == 't') ? '\t' : c;
-            } else {
-                r += v[i];
-            }
-        }
+        for (size_t i = 0; i < v.size(); i++)
+            if (v[i] == '\\' && i + 1 < v.size()) { char c = v[++i]; r += (c == 'n') ? '\n' : (c == 'r') ? '\r' : c; }
+            else r += v[i];
         return r;
     };
-    auto bin_arg = [&](const std::string& v, uint64_t* at) {
-        size_t at_pos = v.rfind('@');
-        if (at_pos == std::string::npos) return v;
-        *at = strtoull(v.c_str() + at_pos + 1, nullptr, 0);
-        return v.substr(0, at_pos);
+    auto bin_arg = [](const char* a) {
+        std::string s(a);
+        size_t at = s.rfind('@');
+        return std::make_pair(s.substr(0, at), (uint64_t)strtoull(s.c_str() + at + 1, nullptr, 0));
     };
     for (int i = 1; i < argc; i++) {
-        std::string a = argv[i];
+        if (!strncmp(argv[i], "+host_bin=", 10)) host_bins.push_back(bin_arg(argv[i] + 10));
+        if (!strncmp(argv[i], "+dctrl_bin=", 11)) dctrl_bins.push_back(bin_arg(argv[i] + 11));
+        if (!strcmp(argv[i], "+linux")) linux_run = true;
+        if (!strncmp(argv[i], "+input=", 7)) input = unescape(argv[i] + 7);
+        if (!strncmp(argv[i], "+input_after=", 13)) input_after = unescape(argv[i] + 13);
+        if (!strncmp(argv[i], "+pass_on=", 9)) pass_on = unescape(argv[i] + 9);
         if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
-        if (a.rfind("+hostbin=", 0) == 0) hostbin = bin_arg(a.substr(9), &hostbin_at);
-        if (a.rfind("+dctrlbin=", 0) == 0) dctrlbin = bin_arg(a.substr(10), &dctrlbin_at);
-        if (a.rfind("+input=", 0) == 0) input = unescape(a.substr(7));
-        if (a.rfind("+input_after=", 0) == 0) input_after = unescape(a.substr(13));
-        if (a.rfind("+pass_on=", 0) == 0) pass_on = unescape(a.substr(9));
     }
-    const bool linux_mode = !hostbin.empty() || !dctrlbin.empty();
-
-    auto read_bin = [](const std::string& path, std::vector<uint8_t>& out) {
-        std::ifstream f(path, std::ios::binary);
-        if (!f) return false;
-        out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    elf::Image host, dctrl;
+    auto from_bins = [](const std::vector<std::pair<std::string, uint64_t>>& bins, elf::Image& img) {
+        for (auto& b : bins) {
+            std::ifstream f(b.first, std::ios::binary);
+            if (!f) { std::fprintf(stderr, "cannot read %s\n", b.first.c_str()); return false; }
+            elf::Image::Seg sg;
+            sg.addr  = b.second;
+            sg.bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            img.segs.push_back(sg);
+        }
         return true;
     };
-    std::vector<uint8_t> hbin, dbin;
-    elf::Image host, dctrl;
-    if (linux_mode) {
-        if (!hostbin.empty() && !read_bin(hostbin, hbin)) {
-            std::fprintf(stderr, "cannot read %s\n", hostbin.c_str());
-            return 1;
-        }
-        if (!dctrlbin.empty() && !read_bin(dctrlbin, dbin)) {
-            std::fprintf(stderr, "cannot read %s\n", dctrlbin.c_str());
-            return 1;
-        }
-    } else if (!elf::load(dir + "/host.elf", host) || !elf::load(dir + "/dctrl.elf", dctrl)) {
+    const bool shell = !pass_on.empty();      // a cluster without an image then has nothing to run
+    if (shell) linux_run = true;
+    bool hok = shell && host_bins.empty() ? true : host_bins.empty() ? elf::load(dir + "/host.elf", host) : from_bins(host_bins, host);
+    bool dok = shell && dctrl_bins.empty() ? true : dctrl_bins.empty() ? elf::load(dir + "/dctrl.elf", dctrl) : from_bins(dctrl_bins, dctrl);
+    if (!hok || !dok) {
         std::fprintf(stderr, "missing %s/host.elf or dctrl.elf (make -C sw/die)\n", dir.c_str());
         return 1;
     }
+    if (linux_run) host.tohost = 0;
 
     auto* t = new Vbrians_supercompute_die;
     uint64_t cyc = 0;
@@ -106,6 +95,7 @@ int main(int argc, char** argv) {
             for (size_t o = 0; o < s.bytes.size(); o += 8) {
                 uint64_t w = 0;
                 std::memcpy(&w, &s.bytes[o], std::min<size_t>(8, s.bytes.size() - o));
+                if (w == 0) continue;           // cluster RAM starts zeroed
                 t->load_addr_i = s.addr + o;
                 t->load_data_i = w;
                 t->host_load_en_i = is_host; t->dctrl_load_en_i = !is_host;
@@ -113,43 +103,23 @@ int main(int argc, char** argv) {
             }
         t->host_load_en_i = 0; t->dctrl_load_en_i = 0;
     };
-    auto preload_bin = [&](const std::vector<uint8_t>& b, uint64_t at, bool is_host) {
-        for (size_t o = 0; o < b.size(); o += 8) {
-            uint64_t w = 0;
-            std::memcpy(&w, &b[o], std::min<size_t>(8, b.size() - o));
-            t->load_addr_i = at + o;
-            t->load_data_i = w;
-            t->host_load_en_i = is_host; t->dctrl_load_en_i = !is_host;
-            tick();
-        }
-        t->host_load_en_i = 0; t->dctrl_load_en_i = 0;
-    };
-    if (linux_mode) {
-        if (!hbin.empty()) preload_bin(hbin, hostbin_at, true);
-        if (!dbin.empty()) preload_bin(dbin, dctrlbin_at, false);
-        t->host_tohost_addr_i = 0;
-        std::printf("tb: Linux mode: host %zu KB at 0x%llx, die controllers %zu KB at 0x%llx\n",
-                    hbin.size() >> 10, (unsigned long long)hostbin_at,
-                    dbin.size() >> 10, (unsigned long long)dctrlbin_at);
-    } else {
-        preload(host, true);
-        preload(dctrl, false);
-        t->host_tohost_addr_i = host.tohost;
-    }
+    preload(host, true);
+    preload(dctrl, false);
+    t->host_tohost_addr_i = host.tohost;
     tick();
     t->rst_n = 1;
 
     std::string hline, dline, out, dout;
-    std::vector<std::string> uline(NUM_UNITS);
-    uint64_t exitv = 0;
-    bool exited = false, passed = false;
     size_t input_pos = 0;
     uint64_t next_input = 0;
+    bool passed = false;
+    std::vector<std::string> uline(NUM_UNITS);
+    uint64_t exitv = 0;
+    bool exited = false;
     uint64_t first_run = 0, all_done = 0, ran = 0;
     while (cyc < maxcycles && !exited && !passed) {
         tick();
-        if (linux_mode) {
-            // type +input into the console once +input_after has been printed
+        if (shell) {
             t->host_uart_rx_valid_i = 0;
             if (input_pos < input.size() && cyc >= next_input && t->host_uart_rx_ready_o &&
                 (input_after.empty() || out.find(input_after) != std::string::npos)) {
@@ -157,8 +127,9 @@ int main(int argc, char** argv) {
                 t->host_uart_rx_data_i = uint8_t(input[input_pos++]);
                 next_input = cyc + 2000;              // a character every 2,000 cycles
             }
-            if (!pass_on.empty() && (out.find(pass_on) != std::string::npos ||
-                                     dout.find(pass_on) != std::string::npos))
+            // the shell echoes what is typed: only text it printed itself counts
+            if ((t->host_uart_valid_o || t->dctrl_uart_valid_o) &&
+                (out.find("\n" + pass_on) != std::string::npos || dout.find("\n" + pass_on) != std::string::npos))
                 passed = true;
         }
         if (t->host_uart_valid_o) {
@@ -180,17 +151,8 @@ int main(int argc, char** argv) {
         if (t->host_exit_valid_o) { exited = true; exitv = t->host_exit_val_o; }
     }
 
-    if (linux_mode) {
-        if (!hline.empty()) std::printf("%s\n", hline.c_str());
-        if (!dline.empty()) std::printf("dctrl: %s\n", dline.c_str());
-        std::printf("tb: %llu cycles, %zu bytes from the host console, %zu from the die controllers\n",
-                    (unsigned long long)cyc, out.size(), dout.size());
-        if (passed) {
-            std::printf("tb: PASS (saw \"%s\")\n", pass_on.c_str());
-        } else {
-            std::printf("tb: FAIL: never saw \"%s\" in %llu cycles\n", pass_on.c_str(),
-                        (unsigned long long)cyc);
-        }
+    if (shell) {
+        std::printf("%s\ntb: %llu cycles: %s\n", hline.c_str(), (unsigned long long)cyc, passed ? "PASS" : "FAIL");
         delete t;
         return passed ? 0 : 1;
     }
@@ -241,8 +203,14 @@ int main(int argc, char** argv) {
     if (held_n)
         std::printf("tb: %d of %d units held in reset once the witness was in (host reported %d)\n",
                     held_n, NUM_UNITS, host_held);
-    bool ok = exited && exitv == 1 && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
-              held_ok && held_n == host_held;
+    // every unit that ran tried its neighbour's partition once each way through
+    // the shared window (sw/die/unit_ctrl.S), and the die refused both
+    const uint64_t denied_want = 2ULL * (uint64_t)(NUM_UNITS - held_n);
+    std::printf("tb: partition accesses refused %llu (want %llu)\n",
+                (unsigned long long)t->part_denied_o, (unsigned long long)denied_want);
+    const bool host_ok = linux_run ? exitv == 0 && out.find("DIE-GETFACTORS PASS") != std::string::npos : exitv == 1;
+    bool ok = exited && host_ok && witness_ok && t->hbm_oob_o == 0 && t->ml_hits_o > 0 && t->ml_writebacks_o > 0 &&
+              held_ok && held_n == host_held && t->part_denied_o == denied_want;
     if (!ok)
         std::printf("tb: FAIL exited=%d tohost=0x%llx witness_ok=%d oob=%llu units_exited=0x%llx held=0x%llx "
                     "(%d, host says %d)\n", exited, (unsigned long long)exitv, witness_ok,

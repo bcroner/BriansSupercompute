@@ -225,13 +225,13 @@ module worker_core #(
                 if (ok) d.kind = K_ALU;
             end
             7'h33, 7'h3B: begin
-                logic w;
-                w = op == 7'h3B;
-                d.w = w; d.wb = 1; d.use1 = 1; d.use2 = 1;
+                logic w32;
+                w32 = op == 7'h3B;
+                d.w = w32; d.wb = 1; d.use1 = 1; d.use2 = 1;
                 if (f7 == 7'h01) begin
-                    if (!(w && (f3 == 3'd1 || f3 == 3'd2 || f3 == 3'd3))) d.kind = K_MD;
+                    if (!(w32 && (f3 == 3'd1 || f3 == 3'd2 || f3 == 3'd3))) d.kind = K_MD;
                 end else if (f7 == 7'h00 || (f7 == 7'h20 && (f3 == 3'd0 || f3 == 3'd5))) begin
-                    if (!w || f3 == 3'd0 || f3 == 3'd1 || f3 == 3'd5) begin
+                    if (!w32 || f3 == 3'd0 || f3 == 3'd1 || f3 == 3'd5) begin
                         d.kind = K_ALU;
                         case (f3)
                             3'd0: d.alu = f7[5] ? A_SUB : A_ADD;

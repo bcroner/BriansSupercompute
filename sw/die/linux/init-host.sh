@@ -5,6 +5,6 @@
 /bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
 echo
 echo "*** BriansSupercompute die, host cluster: SMP Linux on $(nproc) harts ***"
-echo "    the die fabric is in /proc/device-tree/soc (die-info, unit-control, die-hbm, pcie-rc)"
+echo "    the units are /dev/bsc, the link to BriansArch /dev/bscpcie (sw/die/linux/driver/bsc_die.h)"
 echo
 exec /bin/busybox setsid -c /bin/sh -l

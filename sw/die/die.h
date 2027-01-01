@@ -20,6 +20,9 @@ typedef short         i16;
 #define U_STATUS    0x28        // bit 0 running, bit 1 exited
 #define U_EXIT_VAL  0x30
 #define U_CLKDIV    0x38        // bits 7:0 clock divisor (reference / (d + 1)), bit 8 gate (spec 5.5)
+#define U_CONSOLE   0x40        // read: next character the unit printed (bit 8: valid); write: one for its UART
+#define U_EVENT     0x48        // bit 0 exited, bit 1 MBOX_OUT written (write 1 to clear), bit 2 console
+#define U_EVENT_EN  0x50        // which interrupt the asking cluster, PLIC source 2
 
 // die information
 #define I_NUM_UNITS 0x00
@@ -27,8 +30,9 @@ typedef short         i16;
 #define I_LANES     0x10
 #define I_HOST      0x18
 #define I_DCTRL     0x20
-#define I_HBM_PART  0x28        // where the units' HBM partitions start in die HBM (spec 5.3)
-#define I_HBM_PSZ   0x30        // bytes per partition
+#define I_PART_BASE 0x28        // the units' HBM partitions start here (HBM offset)
+#define I_PART_BYTES 0x30       // each unit's partition
+#define I_EVENTS    0x40        // units with an enabled event, 64 per doubleword
 
 // job layout in HBM (offsets from the start of HBM)
 #define J_INSTANCE  0x00000UL   // sat3_header_t, then the clauses
@@ -43,6 +47,7 @@ typedef short         i16;
 // unit RAM layout (see sw/unit/getfactors/worker_sat3.c)
 #define UNIT_RAM    0x80000000UL
 #define ARENA       0x80020000UL
+#define UNIT_PART   0x100000000UL   // a unit's HBM partition, in its own map
 
 #define UART_THR    0x10000000UL
 #define FINISHER    0x00100000UL
@@ -53,11 +58,18 @@ typedef struct {
     u64 fixed_mask, reserved;
 } sat3_header_t;
 
+#ifdef DIE_LINUX
+// a Linux user program on its cluster (sw/die/linux/dl.h)
+#include "linux/dl.h"
+static inline u64  rd(u64 a)        { return dl_rd(a); }
+static inline void wr(u64 a, u64 v) { dl_wr(a, v); }
+static inline void putc_(char c)    { dl_putc(c); }
+#else
 static inline u64  rd(u64 a)        { return *(volatile u64*)a; }
 static inline void wr(u64 a, u64 v) { *(volatile u64*)a = v; }
 static inline u64  hartid(void)     { u64 h; __asm__ volatile("csrr %0, mhartid" : "=r"(h)); return h; }
-
 static inline void putc_(char c) { *(volatile unsigned char*)UART_THR = (unsigned char)c; }
+#endif
 static inline void puts_(const char* s) { while (*s) putc_(*s++); }
 static inline void puthex(u64 v) {
     puts_("0x");

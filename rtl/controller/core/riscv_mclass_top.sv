@@ -20,6 +20,7 @@ module riscv_mclass_top
     // instruction that crosses a page)
     // (an instruction cache says which words are present, see fetch_10wide)
     output logic [XLEN-1:0]         imem_addr_o,
+    output logic                    imem_req_o,       // translation and PMP allow a fetch at imem_addr_o
     input  logic [31:0]             imem_rdata_i   [DECODE_WIDTH+1],
     input  logic                    imem_ready_i,
     input  logic [$clog2(DECODE_WIDTH+2)-1:0] imem_words_i,
@@ -158,6 +159,11 @@ module riscv_mclass_top
         .ok_o  (pmp_all_ok)
     );
 
+    // an instruction cache must not be sent to an address fetch may not read
+    logic imem2_need;
+    assign imem_req_o  = fetch_ok;
+    assign imem2_req_o = imem2_need && fetch_ok && fetch_ok2;
+
     // fetch
     logic [DECODE_WIDTH-1:0] fb_valid, fb_pred_taken, fb_isc;
     logic [15:0]             fb_craw [DECODE_WIDTH];
@@ -242,7 +248,7 @@ module riscv_mclass_top
         .imem_words_i   (imem_words_i),
         .imem2_addr_o   (imem2_addr_o),
         .imem2_rdata_i  (imem2_rdata_i),
-        .imem2_req_o    (imem2_req_o),
+        .imem2_req_o    (imem2_need),
         .imem2_ready_i  (imem2_ready_i),
         .first_is32_o   (first_is32),
         .bp_pc_o        (bp_pc),

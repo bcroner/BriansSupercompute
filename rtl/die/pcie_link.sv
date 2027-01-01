@@ -32,6 +32,7 @@
 //   0x38 DMA_HBM   die HBM byte offset
 //   0x40 DMA_LEN   bytes, a multiple of 8
 //   0x48 DMA_GO    write 1: endpoint -> HBM, 2: HBM -> endpoint
+//   0x50 IRQ_EN    bit 0: interrupt the host while STATUS.DMA done is set (its PLIC source 3)
 module pcie_link #(
     parameter int unsigned LINK_LAT  = 4,       // controller + PHY latency per doubleword, cycles
     parameter int unsigned TRAIN_LAT = 64,      // cycles from link enable to link up
@@ -56,6 +57,7 @@ module pcie_link #(
     output logic [7:0]  hbm_wmask_o,
     input  logic        hbm_rsp_i,
     input  logic [63:0] hbm_rdata_i,
+    output logic        irq_o,
     // telemetry
     output logic        link_up_o,
     output logic [63:0] dma_words_o
@@ -74,10 +76,11 @@ module pcie_link #(
     logic        link_up;
     logic [31:0] train_cnt;
     logic [63:0] win_addr, dma_ep, dma_hbm, dma_len;
-    logic        dma_busy, dma_done, dma_to_hbm;
+    logic        dma_busy, dma_done, dma_to_hbm, irq_en;
     logic [63:0] dma_left, dma_words;
 
     assign link_up_o   = link_up;
+    assign irq_o       = irq_en && dma_done;
     assign dma_words_o = dma_words;
 
     // ---------------- the link: LINK_LAT cycles per doubleword ----------------
@@ -112,6 +115,7 @@ module pcie_link #(
             12'h038: reg_rdata_o = dma_hbm;
             12'h040: reg_rdata_o = dma_len;
             12'h048: reg_rdata_o = {62'd0, dma_done, dma_busy};
+            12'h050: reg_rdata_o = {63'd0, irq_en};
             default: ;
         endcase
     end
@@ -124,6 +128,7 @@ module pcie_link #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            irq_en <= 1'b0;
             link_en <= 1'b0; ep_rst <= 1'b0; link_up <= 1'b0; train_cnt <= '0;
             win_addr <= '0; dma_ep <= '0; dma_hbm <= '0; dma_len <= '0;
             dma_busy <= 1'b0; dma_done <= 1'b0; dma_to_hbm <= 1'b0; dma_left <= '0; dma_words <= '0;
@@ -155,6 +160,7 @@ module pcie_link #(
                     12'h030: dma_ep  <= reg_wdata_i;
                     12'h038: dma_hbm <= reg_wdata_i;
                     12'h040: dma_len <= reg_wdata_i;
+                    12'h050: irq_en  <= reg_wdata_i[0];
                     12'h048: if (link_up && !dma_busy && dma_len != 64'd0 && reg_wdata_i[1:0] != 2'd0) begin
                                  dma_busy   <= 1'b1;
                                  dma_done   <= 1'b0;

@@ -5,7 +5,11 @@
 #
 #   sw/die/linux/build.sh host  [NH] [RAM_MB] [WORKDIR]   (default 4 harts, 32 MB)
 #   sw/die/linux/build.sh dctrl [NH] [RAM_MB] [WORKDIR]   (default 3 harts, 16 MB)
-#   make die-linux                                        (builds and boots the host cluster)
+#   make cluster-linux, make die-linux-shell              (build and boot the host cluster)
+#
+# These are the shells; build-job.sh makes the images that run the getfactors job
+# from user space (make die-linux). Both kernels have the die's drivers
+# (driver/bsc_die.c, pcie_rc/brians_pcie_rc.c).
 #
 # The two differ in how many harts they are built for, how much RAM they are
 # given and how much user space they carry: the host profile has the BusyBox
@@ -81,6 +85,10 @@ grep -q brians_pcie_rc "$W/linux/drivers/misc/Makefile" || \
 # at 16 MB SPARSEMEM cannot even allocate its section map (the controller
 # profile panicked in memblocks_present asking for 16 MB on a 16 MB cluster).
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
+cp "$HERE/driver/bsc_die.c" "$HERE/driver/bsc_die.h" "$HERE/pcie_rc/brians_pcie_rc.c" "$W/linux/drivers/misc/"
+for o in bsc_die brians_pcie_rc; do
+    grep -q "+= $o.o" "$W/linux/drivers/misc/Makefile" || echo "obj-y += $o.o" >> "$W/linux/drivers/misc/Makefile"
+done
 mkdir -p "$W/kbuild-$PROFILE"
 cp "$UNIT_LINUX/brians_defconfig" "$W/kbuild-$PROFILE/.config"
 C="$W/linux/scripts/config --file $W/kbuild-$PROFILE/.config"
