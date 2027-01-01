@@ -20,6 +20,7 @@
 #   make pcie-test      the board link to the BriansArch package on its own
 #   make die-linux      Linux on the host and die-controller clusters, driving the same run
 #   make cluster-linux-pcie  the host's shell driving the board link (spec 9)
+#   make synth          every block through Yosys to ASAP7 cells (docs/synthesis.md)
 #   make board-test     the board as two packages: this die's root complex against BriansChip's own RTL
 #   make board-linux    the same with the host's Linux and its PCIe driver
 #   make cluster-linux  a shell on the host cluster by itself (cluster-linux-dctrl: the die
@@ -43,7 +44,7 @@ WORKER_SKIP   := rv64ui-p-ma_data rv64mi-p-breakpoint
 
 WORKER_RTL := rtl/worker/worker_pmp.sv rtl/worker/worker_muldiv.sv rtl/worker/worker_core.sv
 
-.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean die-linux die-linux-run die-linux-kernel cdc-test pcie-test pcie-lint die-gals
+.PHONY: iss-isa worker-lint worker-isa worker-test worker-random test clean die-linux die-linux-run die-linux-kernel cdc-test pcie-test pcie-lint die-gals synth
 RANDOM_N ?= 20
 
 build/riscv-tests:
@@ -98,7 +99,7 @@ worker-random: $(WSIM)
 
 test: iss-isa worker-lint worker-isa worker-test worker-random lane-lint lane-isa lane-test lane-random
 
-LANE_RTL := $(WORKER_RTL) rtl/lane/lane.sv
+LANE_RTL := $(WORKER_RTL) rtl/lane/lane_line_ram.sv rtl/lane/lane.sv
 LSIM := obj_lane/Vlane
 $(LSIM): $(LANE_RTL) tb/tb_lane.cpp tb/worker_iss.hpp tb/elf.hpp
 	verilator -O1 --cc --exe --build -j $(JOBS) -Wno-fatal --top-module lane --Mdir obj_lane \
@@ -388,6 +389,12 @@ cluster-linux-pcie: $(HOST_IMG) $(PCSIM)
 	$(PCSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) '+input_after=# ' \
 	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x200 > window_addr; cat window; echo "512 0x40000 8 1" > dma; cat dma; echo 0 > window; echo "512 0x40000 8 2" > dma; echo 0x200 > window_addr; cat window; grep pcie-rc /proc/interrupts; echo PCIE-DRIVER-$$((21 * 2))\n' \
 	  '+pass_on=PCIE-DRIVER-42'
+
+# Synthesis to ASAP7 cells, block by block (docs/synthesis.md). Hours, and one
+# Yosys at a time: the larger blocks take 9 GB and more.
+synth:
+	synth/all.sh
+	python3 synth/rollup.py
 
 # The board as two packages (spec section 9): this die's host cluster and root
 # complex against BriansChip's own RTL, each verilated from its own repository

@@ -1,0 +1,17 @@
+{
+ "cells": 257,
+ "area_um2": 21.0,
+ "nand2_eq": 360,
+ "transistors": 1441,
+ "flops": 3,
+ "unmapped": {},
+ "boxes": {
+  "$paramod$03631276e35d949e373120ba290b8d685856c0ac": 1,
+  "$paramod$9cafca723a26299824cfb2f7b5ff3d13828a469a": 1,
+  "$paramod": 1
+ },
+ "sram_bits": 0,
+ "srams": [],
+ "frontend": "sv2v",
+ "critical_path_ps": 172.15
+}

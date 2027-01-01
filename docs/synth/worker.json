@@ -1,0 +1,15 @@
+{
+ "cells": 44465,
+ "area_um2": 4662.4,
+ "nand2_eq": 79946,
+ "transistors": 319782,
+ "flops": 4755,
+ "unmapped": {
+  "$_ALDFFE_PNP_": 64
+ },
+ "boxes": {},
+ "sram_bits": 0,
+ "srams": [],
+ "frontend": "sv2v",
+ "critical_path_ps": 2148.81
+}

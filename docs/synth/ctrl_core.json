@@ -1,0 +1,22 @@
+{
+ "cells": 482,
+ "area_um2": 36.4,
+ "nand2_eq": 624,
+ "transistors": 2495,
+ "flops": 0,
+ "unmapped": {},
+ "boxes": {
+  "decode_10wide": 1,
+  "exec_21pipe_engine": 1,
+  "fetch_10wide": 1,
+  "issue_queue": 1,
+  "pmp_check": 3,
+  "rename_10wide": 1,
+  "tage_predictor": 1,
+  "tlb_sv39": 1
+ },
+ "sram_bits": 0,
+ "srams": [],
+ "frontend": "sv2v",
+ "critical_path_ps": 805.21
+}

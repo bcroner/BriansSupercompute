@@ -1,0 +1,20 @@
+{
+ "cells": 5830,
+ "area_um2": 584.0,
+ "nand2_eq": 10015,
+ "transistors": 40058,
+ "flops": 457,
+ "unmapped": {},
+ "boxes": {
+  "SRAM_BB": 1,
+  "plic": 1,
+  "riscv_soc_tile": 1,
+  "uart16550": 1
+ },
+ "sram_bits": 8388608,
+ "srams": [
+  "131072x64"
+ ],
+ "frontend": "slang",
+ "critical_path_ps": 1389.78
+}
