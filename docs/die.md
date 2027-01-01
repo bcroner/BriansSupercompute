@@ -431,6 +431,13 @@ endpoint's memory, out to HBM by DMA, back again and read the same, each DMA
 with its interrupt
 ([`die-host-cluster-pcie-boot.log`](logs/die-host-cluster-pcie-boot.log)).
 
+The host's shell has also been booted on the whole die at one unit, with a typed
+command answered, in 54.5 million cycles
+([`die-linux-boot.log`](logs/die-linux-boot.log), from before the instruction
+caches and the drivers). The units cost the time: they are evaluated every cycle
+even while held in reset. Give a long run the machine to itself, since a Verilator
+build beside it starves it.
+
 The command typed at the shell computes its marker (`echo CLUSTER-LINUX-$((21 * 2))`),
 so the console's echo of the typed line cannot pass for an answer.
 
