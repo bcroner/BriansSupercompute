@@ -35,7 +35,9 @@ counted in bits, not as flip-flops and multiplexers.
   flip-flops to a synthesis tool. They are synthesized at 4 lines and the
   lines' own flip-flops taken out, which leaves the control.
 * The controller is synthesized as the die builds it (`BRV_WIDTH=2`,
-  `BRV_ROB=32`, everything else at BriansRISCV's defaults).
+  `BRV_ROB=32`, `BRV_PREGS=96`, everything else at BriansRISCV's defaults).
+  `docs/synth/` holds each block's result; `pregs384/` and `alu2/` the blocks
+  that differ in the two other configurations discussed below.
 
 ## Results
 
@@ -48,26 +50,26 @@ counted in bits, not as flip-flops and multiplexers.
 | fetch | 59.0 k | 59.0 k | 1,001 | 1197 |
 | tage | 235.0 k | 235.0 k | 4,416 | 753 |
 | decode | 9.2 k | 9.2 k | 0 | 786 |
-| rename | 252.1 k | 252.1 k | 3,780 | 510 |
+| rename | 62.8 k | 62.8 k | 924 | 479 |
 | issue queue | not synthesized | 0.0 k | 0 |  |
-| register file | 3.78 M | 3.78 M | 24,576 | 488 |
+| register file | 969.9 k | 969.9 k | 6,144 | 465 |
 | execute | 548.4 k | 548.4 k | 285 | 2169 |
 | fpu | 261.3 k | 261.3 k | 390 | 10023 |
-| rob | 1.15 M | 1.61 M | 17,559 | 1619 |
+| rob | 1.15 M | 1.60 M | 17,431 | 1531 |
 | l1i control | 66.3 k | 66.3 k | 70 | 661 |
 | l1d control | 86.3 k | 86.3 k | 4 | 498 |
-| core | 2.5 k | 6.87 M | 52,933 | 805 |
-| controller | 1.4 k | 7.03 M | 53,010 | 172 |
+| core | 2.5 k | 3.87 M | 31,517 | 805 |
+| controller | 1.4 k | 4.02 M | 31,594 | 172 |
 | plic | 66.2 k | 66.2 k | 439 | 2979 |
 | uart | 2.3 k | 2.3 k | 55 | 120 |
-| unit | not synthesized | 201.30 M | 2,118,450 |  |
+| unit | not synthesized | 150.25 M | 1,754,378 |  |
 | unit clock | 0.6 k | 0.6 k | 11 | 142 |
 | unit crossing | 13.5 k | 13.5 k | 350 | 161 |
 | pcie link | 56.3 k | 56.3 k | 1,241 | 1039 |
-| host cluster | 40.1 k | 28.21 M | 212,991 | 1390 |
-| die controller cluster | 40.1 k | 119.55 M | 902,121 | 1390 |
+| host cluster | 40.1 k | 16.20 M | 127,327 | 1390 |
+| die controller cluster | 40.1 k | 68.49 M | 538,049 | 1390 |
 | mesh | not synthesized | 0.0 k | 0 |  |
-| die | not synthesized | 51.68 B | 543,531,969 |  |
+| die | not synthesized | 38.55 B | 449,879,801 |  |
 
 A block marked *not synthesized* adds nothing of its own to the totals of the blocks above it (see below).
 
@@ -77,19 +79,35 @@ A block marked *not synthesized* adds nothing of its own to the totals of the bl
 against section 8's 0.3-0.8 million, register file included (2,048 of its 4,755
 flip-flops). 65,536 of them are 21.0 billion.
 
-**The controller is above the top of its estimate, and one block is why.**
-7.0 million transistors without its issue queue, against 2-5 million, and 3.78
-million of that is the physical register file: 384 registers with 14 read ports
-and 8 write ports. That is BriansRISCV's ten-wide configuration; the die's
-controllers decode two wide with a 32-entry reorder buffer, which can never have
-more than 32 + 32 registers in use, and the size knobs for the register file and
-the ALU pipes (`BRV_PREGS`, `BRV_ALU`) were left at their defaults. A register
-file of 96 registers with 6 read and 4 write ports (two ALU pipes) is 0.54
-million. With that one change the controller would be about 3.8 million and the
-4,352 unit controllers 16.5 billion instead of 30.6 billion - 14 billion
-transistors, more than a quarter of the die's logic. It is not made here: it
-changes the core every Linux boot was run on, so it wants the controller's whole
-test suite behind it, not a size table.
+**The controller was above the top of its estimate, and one knob was why.**
+As the die first built it, it was 7.0 million transistors without its issue
+queue, against 2-5 million, and 3.78 million of that was the physical register
+file: 384 registers, BriansRISCV's ten-wide size, under a two-wide decode and a
+32-entry reorder buffer that can never have more than 32 + 32 registers in use.
+The knob (`BRV_PREGS`) had been left at its default.
+
+It is now 96 (`CTRL_VFLAGS` in the Makefile), and that is all that changed:
+
+| | register file | rename | controller | 4,352 unit controllers |
+|---|---|---|---|---|
+| 384 registers (before) | 3.78 M | 252 k | 7.03 M | 30.6 B |
+| **96 registers (now)** | **0.97 M** | **63 k** | **4.02 M** | **17.5 B** |
+| 96 registers and 2 ALU pipes | 0.54 M | 63 k | 3.24 M | 14.1 B |
+
+The first step is free: the controller never ran out of registers before and
+does not now, so every run takes exactly the cycles it took - the unit test is
+99,749 cycles either way, checked instruction by instruction against the
+reference model, and the host cluster boots Linux to its shell in the same
+56,257,418 cycles. 13 billion transistors, a quarter of the die's measured logic.
+
+The second step is not free, so it is measured and not taken. Two ALU pipes
+instead of six (`BRV_ALU=2`; the register file then has 6 read and 4 write ports
+instead of 14 and 8, and the execute stage shrinks) saves another 0.78 million a
+controller, 3.4 billion over the die. The unit tests, both die runs and the
+Linux boot all pass on it, but the Linux boot takes 59,625,803 cycles instead
+of 56,257,418: 6.0% more. Whether a controller's speed is worth 3.4 billion
+transistors is a question about what the controllers are for, not about
+synthesis.
 
 **The floating-point unit has the longest path by a factor of five.** About 10 ns
 through the fused multiply-add, against about 2 ns for the worker and the
@@ -104,8 +122,9 @@ tables per controller, 152 Mbit over the die's unit controllers.
 |---|---|---|
 | worker, logic | 0.3-0.8 M | 0.32 M |
 | 65,536 workers | 20-52 B | 21.0 B |
-| controller, logic | 2-5 M | 7.0 M without its issue queue (3.8 M with a register file sized for two-wide) |
-| 4,352 controllers | 9-22 B | 30.6 B (16.5 B) |
+| controller, logic | 2-5 M | 4.0 M without its issue queue (7.0 M before the register file was resized) |
+| 4,352 controllers | 9-22 B | 17.5 B |
+| workers and controllers | 29-74 B | 38.5 B |
 
 ## Not measured
 

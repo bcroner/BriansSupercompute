@@ -1,0 +1,16 @@
+{
+ "cells": 123528,
+ "area_um2": 13508.7,
+ "nand2_eq": 231630,
+ "transistors": 926522,
+ "flops": 17041,
+ "unmapped": {},
+ "boxes": {
+  "fpu": 1,
+  "pmp_check": 2
+ },
+ "sram_bits": 0,
+ "srams": [],
+ "frontend": "slang",
+ "critical_path_ps": 1565.73
+}

@@ -18,7 +18,7 @@ $C/backend/rename_10wide.sv $C/backend/issue_queue.sv $C/backend/phys_regfile.sv
 $C/backend/fpu.sv $C/backend/rob_640.sv $C/core/riscv_mclass_top.sv $C/mem/l1i_cache.sv $C/mem/l1d_cache.sv \
 $C/mem/tlb_sv39.sv $C/mem/pmp_check.sv $C/riscv_soc_tile.sv $C/uart16550.sv $C/plic.sv"
 # the controller as the die builds it (Makefile CTRL_VFLAGS)
-CF="-D BRV_WIDTH=2 -D BRV_ROB=32"
+CF="-D BRV_WIDTH=2 -D BRV_ROB=32 -D BRV_PREGS=96"
 UNIT="$CTRL $LANE rtl/unit/unit.sv"
 DIE="$UNIT rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv \
 rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv"
