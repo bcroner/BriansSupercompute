@@ -77,8 +77,24 @@ module brians_supercompute_die
     // read it through its mega-lane cache. What is left is divided equally
     // between the units, so on the die (64 GB, 256 MB shared, 256 units) each
     // unit's partition is 255 MB. The die refuses a unit any partition but its own.
+`ifdef DIE_HBM_MB
+    parameter int unsigned HBM_TOTAL_MB   = `DIE_HBM_MB,
+`else
     parameter int unsigned HBM_TOTAL_MB   = 16,     // the die's HBM capacity (65,536 on the die)
+`endif
     parameter int unsigned HBM_SHARED_MB  = 4,      // the clusters' shared area (256 on the die)
+    // Where a unit's Linux keeps the memory of its partition. 1, the die: in HBM,
+    // through its mega-lane cache, one doubleword per access. 0 is for simulation
+    // only: each unit holds a private copy of that much memory inside itself, so
+    // its Linux boots in a tenth of the cycles (docs/unit.md). The partition in
+    // HBM is still there and still reached through the die port's HBM window,
+    // which is where the unit's network rings are, so the network runs the same
+    // either way (make die-net-linux).
+`ifdef DIE_UNIT_HBM_LOCAL
+    parameter bit          UNIT_HBM_VIA_DIE = 1'b0,
+`else
+    parameter bit          UNIT_HBM_VIA_DIE = 1'b1,
+`endif
     // The board link's endpoint (spec 9): 0 = the model inside pcie_link, for
     // this die on its own; 1 = the other package, on the pcie_lnk_* pins.
     parameter bit          PCIE_EXT_EP    = 1'b0,
@@ -643,7 +659,7 @@ module brians_supercompute_die
                 .HBM_BYTES   (PART_BYTES),
                 .MTIME_EXT   (1'b1),
                 // the partition is the die's HBM, through this row's mega-lane cache
-                .HBM_VIA_DIE   (1'b1),
+                .HBM_VIA_DIE   (UNIT_HBM_VIA_DIE),
                 .HBM_PART_BASE (HBM_PART_BASE)
             ) u_unit (
                 .clk             (uclk[u]),

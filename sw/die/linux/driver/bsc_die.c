@@ -27,6 +27,14 @@
 
 #include "bsc_die.h"
 
+#ifdef CONFIG_NET
+#include <linux/etherdevice.h>
+#include <linux/netdevice.h>
+#define BSCNET_RD(base, off)    readq((void __iomem *)(base) + (off))
+#define BSCNET_WR(base, off, v) writeq((v), (void __iomem *)(base) + (off))
+#include "bscnet.h"
+#endif
+
 #define MAX_UNITS	256
 
 /* a unit's control window */
@@ -57,6 +65,10 @@ struct bsc {
 	DECLARE_KFIFO(con, struct bsc_char, 2048);
 	wait_queue_head_t ev_wq, con_wq;
 	struct miscdevice misc;
+#ifdef CONFIG_NET
+	struct net_device *net[MAX_UNITS];	/* the units with a network device */
+	struct mutex net_lock;			/* making one */
+#endif
 };
 
 static void bsc_drain(struct bsc *b, unsigned int u)
@@ -76,6 +88,183 @@ static void bsc_drain(struct bsc *b, unsigned int u)
 	writeq(BSC_EV_EXIT | BSC_EV_MBOX, b->bcast + U_EVENT_EN);
 }
 
+#ifdef CONFIG_NET
+/*
+ * The units' network (spec 7.5): bsc<unit>, the host's end of the link to a
+ * unit. The rings of bscnet.h are in the unit's HBM partition; the unit kicks
+ * through MBOX_OUT (the unit event this driver already takes), the host
+ * through MBOX_TO. Bridge the devices to let units reach each other.
+ */
+struct bsc_net {
+	struct bsc *b;
+	u32 unit;
+	void __iomem *ring;
+	spinlock_t tx_lock;
+	u8 buf[BSCNET_MAXLEN + 8];		/* the interrupt's */
+};
+
+static void bsc_net_kick(struct bsc_net *p)
+{
+	writeq(BSCNET_KICK, p->b->unit[p->unit] + U_MBOX_TO);
+}
+
+/* the unit kicked: its state, then every frame it has put. Called with b->lock held. */
+static void bsc_net_rx(struct net_device *nd)
+{
+	struct bsc_net *p = netdev_priv(nd);
+	bool up = readq(p->ring + BSCNET_R_USTATE) == 1, kick = false;
+
+	if (up != netif_carrier_ok(nd)) {
+		if (up)
+			netif_carrier_on(nd);
+		else
+			netif_carrier_off(nd);
+	}
+	if (!netif_running(nd))
+		return;
+	for (;;) {
+		int was_full = 0;
+		long n = bscnet_take(p->ring, BSCNET_U2H, p->buf, &was_full);
+		struct sk_buff *skb;
+
+		if (!n)
+			break;
+		kick |= was_full;
+		if (n < 0) {
+			nd->stats.rx_errors++;
+			continue;
+		}
+		skb = netdev_alloc_skb_ip_align(nd, n);
+		if (!skb) {
+			nd->stats.rx_dropped++;
+			continue;
+		}
+		skb_put_data(skb, p->buf, n);
+		skb->protocol = eth_type_trans(skb, nd);
+		nd->stats.rx_packets++;
+		nd->stats.rx_bytes += n;
+		netif_rx(skb);
+	}
+	if (kick)
+		bsc_net_kick(p);
+	if (netif_queue_stopped(nd) && bscnet_used(p->ring, BSCNET_H2U) < BSCNET_SLOTS)
+		netif_wake_queue(nd);
+}
+
+static netdev_tx_t bsc_net_xmit(struct sk_buff *skb, struct net_device *nd)
+{
+	struct bsc_net *p = netdev_priv(nd);
+	unsigned long flags;
+	int full;
+
+	if (skb_put_padto(skb, ETH_ZLEN))
+		return NETDEV_TX_OK;
+	if (skb->len > BSCNET_MAXLEN || !netif_carrier_ok(nd)) {
+		nd->stats.tx_dropped++;
+		dev_kfree_skb_any(skb);
+		return NETDEV_TX_OK;
+	}
+	spin_lock_irqsave(&p->tx_lock, flags);
+	full = bscnet_put(p->ring, BSCNET_H2U, skb->data, skb->len);
+	if (full) {
+		/* the unit kicks when it has made room; look once more in case it just did */
+		netif_stop_queue(nd);
+		if (bscnet_used(p->ring, BSCNET_H2U) < BSCNET_SLOTS)
+			netif_wake_queue(nd);
+	}
+	spin_unlock_irqrestore(&p->tx_lock, flags);
+	if (full)
+		return NETDEV_TX_BUSY;
+	bsc_net_kick(p);
+	nd->stats.tx_packets++;
+	nd->stats.tx_bytes += skb->len;
+	dev_consume_skb_any(skb);
+	return NETDEV_TX_OK;
+}
+
+static int bsc_net_open(struct net_device *nd)
+{
+	struct bsc_net *p = netdev_priv(nd);
+
+	if (readq(p->ring + BSCNET_R_USTATE) == 1)
+		netif_carrier_on(nd);
+	netif_start_queue(nd);
+	bsc_net_kick(p);			/* a unit already up learns the host is */
+	return 0;
+}
+
+static int bsc_net_stop(struct net_device *nd)
+{
+	netif_stop_queue(nd);
+	return 0;
+}
+
+static const struct net_device_ops bsc_net_ops = {
+	.ndo_open = bsc_net_open,
+	.ndo_stop = bsc_net_stop,
+	.ndo_start_xmit = bsc_net_xmit,
+	.ndo_validate_addr = eth_validate_addr,
+	.ndo_set_mac_address = eth_mac_addr,
+};
+
+static int bsc_net_make(struct bsc *b, u32 unit)
+{
+	u8 mac[ETH_ALEN] = { 0x02, 0x42, 0x53, 0x43, 0x01, unit };
+	struct device *dev = b->misc.parent;
+	struct net_device *nd;
+	struct bsc_net *p;
+	unsigned int o;
+	int ret = 0;
+
+	if (unit >= b->inf.units || b->inf.part_bytes < 0x10000 + BSCNET_BYTES)
+		return -EINVAL;
+	mutex_lock(&b->net_lock);
+	if (b->net[unit])
+		goto out;
+	ret = -ENOMEM;
+	nd = alloc_etherdev(sizeof(*p));
+	if (!nd)
+		goto out;
+	p = netdev_priv(nd);
+	p->b = b;
+	p->unit = unit;
+	p->ring = ioremap(b->win[0]->start + b->inf.part_base + unit * b->inf.part_bytes +
+			  BSCNET_OFF(b->inf.part_bytes), BSCNET_BYTES);
+	if (!p->ring) {
+		free_netdev(nd);
+		goto out;
+	}
+	spin_lock_init(&p->tx_lock);
+	/* a link nobody has used yet: empty rings, then MAGIC, which is what the unit waits for */
+	if (readq(p->ring + BSCNET_R_MAGIC) != BSCNET_MAGIC) {
+		for (o = BSCNET_R_USTATE; o <= BSCNET_R_H2U_CONS; o += 8)
+			writeq(0, p->ring + o);
+		writeq(BSCNET_MAGIC, p->ring + BSCNET_R_MAGIC);
+	}
+	snprintf(nd->name, sizeof(nd->name), "bsc%u", unit);
+	eth_hw_addr_set(nd, mac);
+	nd->netdev_ops = &bsc_net_ops;
+	nd->min_mtu = ETH_MIN_MTU;
+	nd->max_mtu = BSCNET_MAXLEN - ETH_HLEN;
+	SET_NETDEV_DEV(nd, dev);
+	netif_carrier_off(nd);
+	ret = register_netdev(nd);
+	if (ret) {
+		iounmap(p->ring);
+		free_netdev(nd);
+		goto out;
+	}
+	spin_lock_irq(&b->lock);
+	b->net[unit] = nd;
+	spin_unlock_irq(&b->lock);
+	dev_info(dev, "%s: the network of unit %u, rings at HBM %#llx\n", nd->name, unit,
+		 b->inf.part_base + unit * b->inf.part_bytes + BSCNET_OFF(b->inf.part_bytes));
+out:
+	mutex_unlock(&b->net_lock);
+	return ret;
+}
+#endif
+
 static irqreturn_t bsc_irq(int irq, void *p)
 {
 	struct bsc *b = p;
@@ -92,6 +281,14 @@ static irqreturn_t bsc_irq(int irq, void *p)
 			u64 ev = readq(b->unit[u] + U_EVENT);
 
 			writeq(ev & (BSC_EV_EXIT | BSC_EV_MBOX), b->unit[u] + U_EVENT);
+#ifdef CONFIG_NET
+			/* a network kick is the kernel's; the event is cleared first, so a
+			 * kick that comes while the rings are read interrupts again */
+			if ((ev & BSC_EV_MBOX) && b->net[u] && readq(b->unit[u] + U_MBOX_FROM) == BSCNET_KICK) {
+				bsc_net_rx(b->net[u]);
+				ev &= ~(u64)BSC_EV_MBOX;
+			}
+#endif
 			b->events[u] |= ev & (BSC_EV_EXIT | BSC_EV_MBOX);
 			if ((ev & EV_CONSOLE) && !b->con_off)
 				bsc_drain(b, u);
@@ -292,6 +489,10 @@ static long bsc_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 		if (!ret)
 			return -ETIMEDOUT;
 		return copy_to_user(up, &a.wait, sizeof(a.wait)) ? -EFAULT : 0;
+#ifdef CONFIG_NET
+	case BSC_IOC_NET:
+		return bsc_net_make(b, a.unit);
+#endif
 	case BSC_IOC_IRQS:
 		spin_lock_irq(&b->lock);
 		v = b->irqs;
@@ -345,6 +546,9 @@ static int bsc_probe(struct platform_device *pdev)
 			return -ENOMEM;
 	}
 	mutex_init(&b->load_lock);
+#ifdef CONFIG_NET
+	mutex_init(&b->net_lock);
+#endif
 	spin_lock_init(&b->lock);
 	INIT_KFIFO(b->con);
 	init_waitqueue_head(&b->ev_wq);

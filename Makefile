@@ -243,7 +243,13 @@ PLANT       ?=
 LOW         ?=
 DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
-DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)/Vbrians_supercompute_die
+# DIE_HBM_MB: the simulated die's HBM (default 16). DIE_UNIT_HBM=local: each
+# unit's Linux memory inside the unit instead of behind its die port, for
+# simulation speed (rtl/die/brians_supercompute_die.sv, UNIT_HBM_VIA_DIE).
+DIE_HBM_MB   ?=
+DIE_UNIT_HBM ?=
+DIE_X   := $(if $(DIE_HBM_MB),+define+DIE_HBM_MB=$(DIE_HBM_MB)) $(if $(filter local,$(DIE_UNIT_HBM)),+define+DIE_UNIT_HBM_LOCAL)
+DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)$(if $(DIE_HBM_MB),_m$(DIE_HBM_MB))$(DIE_UNIT_HBM)/Vbrians_supercompute_die
 
 # Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
 # ports against a golden memory, with 4-line slices so lines are evicted all the time,
@@ -293,7 +299,7 @@ worker-sat3: build/tb_worker_sat3
 
 $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir $(dir $(DSIM)) \
-	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) \
+	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) $(DIE_X) \
 	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
 
@@ -400,6 +406,27 @@ die-net:
 die-net-run: $(DSIM)
 	$(MAKE) -C sw/die/net OUT=$(CURDIR)/build/die-net
 	$(DSIM) +dir=build/die-net '+plain=DIE-NET PASS' +maxcycles=20000000
+
+# The units' network under Linux at both ends (docs/die.md): the host boots,
+# loads a unit's Linux from its own file system into the unit, starts it and
+# brings up its end of the link; the unit's Linux boots, brings up its end and
+# pings the host; the host pings the unit. One unit, with its Linux memory
+# inside the unit so that it boots in a tenth of the cycles; the rings are in
+# its HBM partition on the die either way. Hours.
+NET_W := build/die-linux
+UNET_W := build/unit-linux-net
+die-net-linux:
+	$(MAKE) die-net-linux-run NUM_UNITS=1 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=68 DIE_UNIT_HBM=local
+$(UNET_W)/fw_payload.bin: sw/unit/linux/* sw/die/linux/driver/bscnet.h
+	HBM_MB=64 sh sw/unit/linux/build.sh 1 $(UNET_W)
+$(NET_W)/fw_payload-host-net.bin: $(UNET_W)/fw_payload.bin sw/die/linux/build.sh sw/die/linux/bsc.c sw/die/linux/driver/*
+	rm -rf $(NET_W)/busybox-host
+	UNIT_FW=$(CURDIR)/$(UNET_W)/fw_payload.bin sh sw/die/linux/build.sh host 1 32 $(NET_W)
+	cp $(NET_W)/fw_payload-host.bin $@
+die-net-linux-run: $(DSIM) $(NET_W)/fw_payload-host-net.bin
+	$(DSIM) +host_bin=$(NET_W)/fw_payload-host-net.bin@0x80000000 +maxcycles=2000000000 '+input_after=# ' \
+	  '+input=bsc info; bsc console > /tmp/u & bsc boot 0 /lib/unit.bin; ifconfig bsc0 10.0.0.1 netmask 255.255.255.0 up; until grep -q UNIT-NET-42 /tmp/u; do sleep 1; done; cat /tmp/u; ifconfig bsc0; ping -c 2 -W 30 10.0.0.2 && echo HOST-NET-$$((40 + 2))\n' \
+	  '+pass_on=HOST-NET-42'
 
 # Synthesis to ASAP7 cells, block by block (docs/synthesis.md). Hours, and one
 # Yosys at a time: the larger blocks take 9 GB and more.
