@@ -49,3 +49,15 @@ jobs:
         run: make die-lint
       - name: Die end to end, 4 units in 2 mega-lanes - host, die controllers, units, 128 workers run getfactors 3SAT
         run: make die-getfactors
+
+  # The board as two packages (spec 9): this die's host cluster and root complex
+  # against BriansChip's own RTL, cloned from its repository and verilated by its
+  # own Makefile, the two joined at the PCIe link's pins.
+  board:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verilator and the RISC-V toolchain
+        run: sudo apt-get update && sudo apt-get install -y verilator gcc-riscv64-unknown-elf
+      - name: The two packages at the link - memory both ways, mailbox by interrupt, coherence, DMA
+        run: make board-test

@@ -19,7 +19,9 @@
 #   make die-gals       the die end to end with the units on different clocks (spec 5.5)
 #   make cluster-linux  Linux on a die cluster on its own (spec 6.1), hours of simulation
 #   make cluster-linux-pcie  the same with the board link and its driver (spec 9)
-#   make die-linux      the same image on the whole die (tens of hours)
+#   make board-test     the board as two packages: this die's root complex against BriansChip's RTL (spec 9)
+#   make board-linux    the same with the host's Linux and its PCIe driver
+#   make die-linux      the same image on the whole die
 #   make die-full       the full 256-unit die verilated with -Wall (docs/die.md)
 #
 # Needs riscv64-unknown-elf-gcc, Verilator 5, a C++17 compiler.
@@ -364,6 +366,71 @@ die-linux: $(HOST_IMG) $(DSIM)
 die-linux-dctrl: $(DCTRL_IMG) $(DSIM)
 	$(DSIM) +dctrlbin=$(DCTRL_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) \
 	  '+pass_on=controller cluster'
+
+# The board as two packages (spec section 9): this die's host cluster and root
+# complex against BriansChip's own RTL, each verilated from its own repository
+# and joined at the PCIe link's pins (tb/tb_board.cpp). BRIANSCHIP is a checkout
+# of bcroner/BriansChip; one is cloned into build/ if it is not given.
+BRIANSCHIP ?= build/BriansChip
+BOARD_HARTS ?= 1
+VROOT := $(shell verilator --getenv VERILATOR_ROOT 2>/dev/null)
+# which build of the chip: its simulator's configuration (4 harts, 2 GPU groups)
+# by default; BOARD_CHIP_SIMP asks BriansChip's Makefile for another
+BOARD_CHIP_LIB  ?= obj_lib
+BOARD_CHIP_SIMP ?=
+BOARD_LIGHT := -GNUM_CORES=1 -GGROUPS=1 -GUNITS=32 -GNCH=4 -GDMA_CH=2 -GLANES=4
+BSIM  := obj_board$(BOARD_HARTS)/Vboard-$(BOARD_CHIP_LIB)
+
+$(BRIANSCHIP)/Makefile:
+	git clone -q https://github.com/bcroner/BriansChip $(BRIANSCHIP)
+
+# the other package, as its own Makefile builds it, and the program its harts run
+board-chip: $(BRIANSCHIP)/Makefile
+	$(MAKE) -C $(BRIANSCHIP) board-lib pcie-board-sw BOARD_LIB=$(BOARD_CHIP_LIB) \
+	  $(if $(BOARD_CHIP_SIMP),BOARD_SIMP="$(BOARD_CHIP_SIMP)")
+
+obj_board$(BOARD_HARTS)/host/libVcluster_with_pcie.a: $(CTRL_RTL) rtl/die/die_cluster.sv \
+	  rtl/die/pcie_link.sv rtl/die/cluster_with_pcie.sv
+	@mkdir -p obj_board$(BOARD_HARTS)
+	verilator -O3 --cc --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style \
+	  --Mdir obj_board$(BOARD_HARTS)/host $(CTRL_VFLAGS) -GNH=$(BOARD_HARTS) "-GEXT_EP=1'b1" \
+	  -GRAM_BYTES=$$(( $(CLUSTER_RAM) * 1024 * 1024 )) --top-module cluster_with_pcie \
+	  $(CTRL_RTL) rtl/die/die_cluster.sv rtl/die/pcie_link.sv \
+	  rtl/die/cluster_with_pcie.sv -CFLAGS "-O2 -std=c++20" > obj_board.log 2>&1 \
+	  || (grep -m20 -E "%Error|error" obj_board.log; false)
+
+# one executable holding both models: Verilator prefixes each model's classes
+# with its top module's name, so the two packages' copies of the same core
+# (different versions of it, under the same module names) do not meet
+$(BSIM): obj_board$(BOARD_HARTS)/host/libVcluster_with_pcie.a tb/tb_board.cpp board-chip
+	$(CXX) -O2 -std=c++20 $$(cat $(BRIANSCHIP)/$(BOARD_CHIP_LIB)/tbflags) -Iobj_board$(BOARD_HARTS)/host -I$(BRIANSCHIP)/$(BOARD_CHIP_LIB) \
+	  -I$(VROOT)/include -I$(VROOT)/include/vltstd tb/tb_board.cpp \
+	  obj_board$(BOARD_HARTS)/host/libVcluster_with_pcie.a $(BRIANSCHIP)/$(BOARD_CHIP_LIB)/libVbrians_chip.a \
+	  obj_board$(BOARD_HARTS)/host/libverilated.a -pthread -latomic -o $@
+
+build/board/host_board.bin: sw/board/host_board.c sw/die/crt.S sw/die/link.ld sw/die/die.h
+	@mkdir -p build/board
+	$(RVGCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -O2 -ffreestanding -fno-builtin -nostdlib \
+	  -nostartfiles -static -Wall -Wl,--no-warn-rwx-segments -T sw/die/link.ld sw/die/crt.S sw/board/host_board.c \
+	  -o build/board/host_board.elf
+	riscv64-unknown-elf-objcopy -O binary build/board/host_board.elf $@
+
+# Bare metal on both sides: link, mailbox, memory both ways, coherence, DMA
+board-test: $(BSIM) build/board/host_board.bin
+	$(BSIM) +hostbin=build/board/host_board.bin@0x80000000 +chipelf=$(BRIANSCHIP)/build/sw/pcie_board.elf
+
+# The host's Linux and its driver against the real chip: the same commands as
+# cluster-linux-pcie, but the endpoint's memory is BriansChip's HBM and the
+# mailbox is answered by BriansChip's software. The chip is most of the cost of
+# every cycle, so this run takes it with one hart and one GPU group: the
+# endpoint, fabric, HBM ports and the hart that answers are all still there.
+board-linux:
+	$(MAKE) board-linux-run BOARD_HARTS=$(CLUSTER_HARTS) BOARD_CHIP_LIB=obj_lib_light BOARD_CHIP_SIMP="$(BOARD_LIGHT)"
+board-linux-run: $(HOST_IMG) $(BSIM)
+	$(BSIM) +hostbin=$(HOST_IMG)@0x80000000 +chipelf=$(BRIANSCHIP)/build/sw/pcie_board.elf +maxcycles=$(DIE_LINUX_CYC) \
+	  '+input_after=# ' \
+	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x100200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x100200 > window_addr; cat window; echo "0x100200 0x40000 8 1" > dma; cat dma; echo 0x100200 > window_addr; echo 0 > window; echo "0x100200 0x40000 8 2" > dma; echo 0x100200 > window_addr; cat window; echo 0xa100000000100200 > mbox; cat mbox; echo BOARD-LINUX-$$((21 * 2))\n' \
+	  '+pass_on=BOARD-LINUX-42'
 
 # The crossing between a unit and the mesh, on its own (spec 5.5)
 CSIM := obj_cdc/Vunit_port_cdc

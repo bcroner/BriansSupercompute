@@ -429,8 +429,15 @@ activity.
   endpoint's mailbox on probe, then `link`, `mbox`, `window` and `dma` in
   sysfs. The endpoint is built in BriansChip (`rtl/chip/pcie_ep.sv` there): the
   BAR is a window on that chip's memory, reached as a fabric master, with this
-  mailbox and an interrupt to its harts. In silicon the controller and PHY are
-  vendor IP.
+  mailbox and an interrupt to its harts. The two are run against each other:
+  `make board-test` verilates this die's host cluster and root complex and
+  BriansChip's whole chip, each from its own repository, and joins them at the
+  link's pins (`tb/tb_board.cpp`) -- memory both ways through the BAR, the
+  mailbox answered by the other chip's software from its interrupt, cache
+  coherence across the link, and DMA between the chip's memory and this die's
+  HBM -- and `make board-linux` runs the host's Linux and its driver against
+  the same chip ([`docs/die.md`](docs/die.md)). In silicon the controller and
+  PHY are vendor IP.
 * BriansSupercompute's host is the board boot master; BriansArch boots its own
   Linux and appears to it as a PCIe device.
 * Expect a 1 kW-class board, which points to liquid cooling.
@@ -506,9 +513,9 @@ whole die costs proportionally more.
 
 Next:
 
-1. **The board as two packages**: this die's root complex and BriansChip's
-   endpoint are each tested against a model of the other, not against each
-   other in one simulation.
+1. ~~The board as two packages.~~ Done: `make board-test` and
+   `make board-linux` run this die's root complex against BriansChip's own RTL,
+   joined at the link's pins (section 9, docs/die.md).
 2. ~~How the shared area and the partitions share HBM.~~ Decided: the bottom
    `HBM_SHARED_MB` (256 MB) is the clusters' shared area and the rest is divided
    equally between the units, 255 MB each on the die, enforced by the width of

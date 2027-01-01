@@ -11,8 +11,14 @@
 //     doubleword is far less than a cycle; LINK_LAT stands for the controller
 //     and PHY latency, not for bandwidth;
 //   * a model of the endpoint: EP_WORDS doublewords of memory and a mailbox,
-//     standing for the BriansArch package (which has no PCIe endpoint yet:
-//     README section 9).
+//     standing for the BriansArch package when this die is simulated alone;
+//   * with EXT_EP, the link's pins instead of that model: every endpoint
+//     access goes out on lnk_*, one doubleword at a time, the request held
+//     until lnk_ready_i -- the port BriansChip's endpoint answers
+//     (rtl/chip/pcie_ep.sv there). The mailbox registers then cross the link
+//     too: MBOX_OUT is the endpoint's HOST_MBOX and MBOX_IN its EP_MBOX, at
+//     EP_REG_BASE, just above its BAR. tb/tb_board.cpp runs the two packages'
+//     RTL against each other this way.
 //
 // In silicon the controller and PHY are vendor IP (rtl/controller/VENDOR.md)
 // and the endpoint is the other package. The DMA engine moves data between the
@@ -37,7 +43,9 @@ module pcie_link #(
     parameter int unsigned TRAIN_LAT = 64,      // cycles from link enable to link up
     parameter int unsigned EP_WORDS  = 4096,    // the endpoint model's memory, doublewords
     parameter int unsigned GEN       = 6,
-    parameter int unsigned LANES     = 16
+    parameter int unsigned LANES     = 16,
+    parameter bit          EXT_EP    = 1'b0,    // 1: the endpoint is on the lnk_* pins, not the model
+    parameter logic [31:0] EP_REG_BASE = 32'h1000_0000   // the endpoint's registers: just above its BAR
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -56,6 +64,15 @@ module pcie_link #(
     output logic [7:0]  hbm_wmask_o,
     input  logic        hbm_rsp_i,
     input  logic [63:0] hbm_rdata_i,
+    // the link's pins (EXT_EP): to the other package's endpoint
+    output logic        lnk_req_o,
+    output logic        lnk_we_o,
+    output logic [31:0] lnk_addr_o,
+    output logic [63:0] lnk_wdata_o,
+    output logic [7:0]  lnk_wmask_o,
+    input  logic        lnk_ready_i,
+    input  logic [63:0] lnk_rdata_i,
+    output logic        lnk_up_o,
     // telemetry
     output logic        link_up_o,
     output logic [63:0] dma_words_o
@@ -90,6 +107,45 @@ module pcie_link #(
     logic        win_pending, win_we;
     logic [63:0] win_wdata;
     logic        win_ok;                    // the window access has finished
+    logic [11:0] win_reg;                   // which register asked for it
+
+    // The registers whose accesses cross the link: the window always, and with
+    // a real endpoint the mailbox too.
+    function automatic logic is_link_reg(input logic [11:0] a);
+        return a == 12'h028 || (EXT_EP && (a == 12'h010 || a == 12'h018));
+    endfunction
+
+    // One endpoint access: after the link latency the model answers at once, a
+    // real endpoint when it raises lnk_ready_i.
+    logic        in_ep, lat_done, ep_we, ep_done;
+    logic [63:0] ep_addr, ep_wdata, ep_rdata;
+    always_comb begin
+        in_ep    = (lst == L_WIN) || (lst == L_DMA_RD) || (lst == L_DMA_EP_WR);
+        lat_done = lat_cnt >= 32'(LINK_LAT);
+        ep_we    = (lst == L_WIN) ? win_we : (lst == L_DMA_EP_WR);
+        ep_wdata = (lst == L_WIN) ? win_wdata : beat;
+        ep_addr  = dma_ep;
+        if (lst == L_WIN) begin
+            case (win_reg)
+                12'h010: ep_addr = 64'(EP_REG_BASE);
+                12'h018: ep_addr = 64'(EP_REG_BASE) + 64'd8;
+                default: ep_addr = win_addr;
+            endcase
+        end
+        lnk_req_o   = EXT_EP && in_ep && lat_done;
+        lnk_we_o    = ep_we;
+        lnk_addr_o  = ep_addr[31:0];
+        lnk_wdata_o = ep_wdata;
+        lnk_wmask_o = 8'hFF;
+        ep_done     = EXT_EP ? (lnk_req_o && lnk_ready_i) : lat_done;
+        ep_rdata    = EXT_EP ? lnk_rdata_i
+                             : (ep_in_range(ep_addr) ? ep_mem[ep_addr[EB+2:3]] : 64'd0);
+    end
+    assign lnk_up_o = link_up;
+`ifndef SYNTHESIS
+    // the endpoint needs a cycle with the request low between two accesses
+    initial if (EXT_EP && LINK_LAT < 2) $error("pcie_link: EXT_EP needs LINK_LAT >= 2");
+`endif
 
     function automatic logic ep_in_range(input logic [63:0] a);
         return (a >> 3) < 64'(EP_WORDS);
@@ -104,8 +160,10 @@ module pcie_link #(
         case (reg_addr_i)
             12'h000: reg_rdata_o = {62'd0, ep_rst, link_en};
             12'h008: reg_rdata_o = {40'd0, 8'(GEN), 8'(LANES), 5'd0, dma_done, dma_busy, link_up};
-            12'h010: reg_rdata_o = ep_mbox_in;
-            12'h018: reg_rdata_o = ep_mbox_out;
+            12'h010: if (EXT_EP) begin reg_ready_o = win_ok; reg_rdata_o = beat; end
+                     else reg_rdata_o = ep_mbox_in;
+            12'h018: if (EXT_EP) begin reg_ready_o = win_ok; reg_rdata_o = beat; end
+                     else reg_rdata_o = ep_mbox_out;
             12'h020: reg_rdata_o = win_addr;
             12'h028: begin reg_ready_o = win_ok; reg_rdata_o = beat; end   // waits for the link
             12'h030: reg_rdata_o = dma_ep;
@@ -128,7 +186,7 @@ module pcie_link #(
             win_addr <= '0; dma_ep <= '0; dma_hbm <= '0; dma_len <= '0;
             dma_busy <= 1'b0; dma_done <= 1'b0; dma_to_hbm <= 1'b0; dma_left <= '0; dma_words <= '0;
             lst <= L_IDLE; lat_cnt <= '0; beat <= '0;
-            win_pending <= 1'b0; win_we <= 1'b0; win_wdata <= '0; win_ok <= 1'b0;
+            win_pending <= 1'b0; win_we <= 1'b0; win_wdata <= '0; win_ok <= 1'b0; win_reg <= '0;
             ep_mbox_in <= '0; ep_mbox_out <= '0;
         end else begin
             // link training
@@ -142,7 +200,8 @@ module pcie_link #(
 
             // the endpoint answers the mailbox: it adds one to whatever it is
             // given, which is enough for the testbench to see the round trip
-            if (ep_rst) ep_mbox_out <= '0;
+            // (the model only: a real endpoint's software answers for itself)
+            if (ep_rst || EXT_EP) ep_mbox_out <= '0;
             else if (link_up && ep_mbox_in != 64'd0) ep_mbox_out <= ep_mbox_in + 64'd1;
 
             // register writes
@@ -166,16 +225,25 @@ module pcie_link #(
             end
 
             // the window into endpoint memory, one doubleword at a time
-            if (!win_pending && !win_ok && reg_req_i && reg_addr_i == 12'h028 && link_up && lst == L_IDLE) begin
-                win_pending <= 1'b1;
-                win_we      <= reg_we_i;
-                win_wdata   <= reg_wdata_i;
-                lst         <= L_WIN;
-                lat_cnt     <= '0;
+            // and, with a real endpoint, the mailbox. With the link down there is
+            // nothing to reach: the access reads zero rather than waiting for ever.
+            if (!win_pending && !win_ok && reg_req_i && is_link_reg(reg_addr_i)) begin
+                if (!link_up) begin
+                    beat    <= '0;
+                    win_ok  <= 1'b1;
+                    win_reg <= 12'h000;
+                end else if (lst == L_IDLE) begin
+                    win_pending <= 1'b1;
+                    win_we      <= reg_we_i;
+                    win_wdata   <= reg_wdata_i;
+                    win_reg     <= reg_addr_i;
+                    lst         <= L_WIN;
+                    lat_cnt     <= '0;
+                end
             end
             if (win_ok && !reg_req_i) begin                       // the host has taken it
-                win_ok   <= 1'b0;
-                win_addr <= win_addr + 64'd8;
+                win_ok <= 1'b0;
+                if (win_reg == 12'h028) win_addr <= win_addr + 64'd8;
             end
 
             case (lst)
@@ -187,24 +255,24 @@ module pcie_link #(
                     dma_done <= 1'b1;
                 end
 
-                L_WIN: if (lat_cnt >= 32'(LINK_LAT)) begin        // the link latency
+                L_WIN: if (ep_done) begin                         // the link latency, then the endpoint
                     if (win_we) begin
-                        if (ep_in_range(win_addr)) ep_mem[win_addr[EB+2:3]] <= win_wdata;
+                        if (!EXT_EP && ep_in_range(ep_addr)) ep_mem[ep_addr[EB+2:3]] <= win_wdata;
                         beat <= win_wdata;
                     end else begin
-                        beat <= ep_in_range(win_addr) ? ep_mem[win_addr[EB+2:3]] : 64'd0;
+                        beat <= ep_rdata;
                     end
                     win_pending <= 1'b0;
                     win_ok      <= 1'b1;
                     lst         <= L_IDLE;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                end else if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
 
                 // endpoint -> HBM
-                L_DMA_RD: if (lat_cnt >= 32'(LINK_LAT)) begin
-                    beat    <= ep_in_range(dma_ep) ? ep_mem[dma_ep[EB+2:3]] : 64'd0;
+                L_DMA_RD: if (ep_done) begin
+                    beat    <= ep_rdata;
                     lst     <= L_DMA_HBM_WR;
                     lat_cnt <= '0;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                end else if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
                 L_DMA_HBM_WR: if (hbm_rsp_i) begin
                     dma_ep    <= dma_ep + 64'd8;
                     dma_hbm   <= dma_hbm + 64'd8;
@@ -219,14 +287,14 @@ module pcie_link #(
                     lst     <= L_DMA_EP_WR;
                     lat_cnt <= '0;
                 end
-                L_DMA_EP_WR: if (lat_cnt >= 32'(LINK_LAT)) begin
-                    if (ep_in_range(dma_ep)) ep_mem[dma_ep[EB+2:3]] <= beat;
+                L_DMA_EP_WR: if (ep_done) begin
+                    if (!EXT_EP && ep_in_range(dma_ep)) ep_mem[dma_ep[EB+2:3]] <= beat;
                     dma_ep    <= dma_ep + 64'd8;
                     dma_hbm   <= dma_hbm + 64'd8;
                     dma_left  <= dma_left - 64'd8;
                     dma_words <= dma_words + 64'd1;
                     lst       <= L_IDLE;
-                end else lat_cnt <= lat_cnt + 32'd1;
+                end else if (!lat_done) lat_cnt <= lat_cnt + 32'd1;
 
                 default: lst <= L_IDLE;
             endcase

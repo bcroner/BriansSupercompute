@@ -9,7 +9,9 @@
 module cluster_with_pcie #(
     parameter int unsigned NH        = 1,
     parameter logic [63:0] RAM_BYTES = 64'h0200_0000,
-    parameter logic [63:0] PCIE_BASE = 64'h2000_0000
+    parameter logic [63:0] PCIE_BASE = 64'h2000_0000,
+    parameter bit          EXT_EP    = 1'b0,     // 1: the endpoint is the other package, on lnk_*
+    parameter logic [31:0] EP_REG_BASE = 32'h1000_0000
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -39,7 +41,16 @@ module cluster_with_pcie #(
     output logic [63:0] dma_wdata_o,
     input  logic        dma_rsp_i,
     input  logic [63:0] dma_rdata_i,
-    output logic        link_up_o
+    output logic        link_up_o,
+    // the link's pins, to the other package's endpoint (EXT_EP)
+    output logic        lnk_req_o,
+    output logic        lnk_we_o,
+    output logic [31:0] lnk_addr_o,
+    output logic [63:0] lnk_wdata_o,
+    output logic [7:0]  lnk_wmask_o,
+    input  logic        lnk_ready_i,
+    input  logic [63:0] lnk_rdata_i,
+    output logic        lnk_up_o
 );
     logic        cx_req, cx_we, cx_ready;
     logic [63:0] cx_addr, cx_wdata, cx_rdata;
@@ -78,8 +89,10 @@ module cluster_with_pcie #(
         .ext_wmask_o(cx_wmask), .ext_ready_i(cx_ready), .ext_rdata_i(cx_rdata)
     );
 
-    pcie_link u_pcie (
+    pcie_link #(.EXT_EP(EXT_EP), .EP_REG_BASE(EP_REG_BASE)) u_pcie (
         .clk(clk), .rst_n(rst_n),
+        .lnk_req_o(lnk_req_o), .lnk_we_o(lnk_we_o), .lnk_addr_o(lnk_addr_o), .lnk_wdata_o(lnk_wdata_o),
+        .lnk_wmask_o(lnk_wmask_o), .lnk_ready_i(lnk_ready_i), .lnk_rdata_i(lnk_rdata_i), .lnk_up_o(lnk_up_o),
         .reg_req_i(pcie_req), .reg_we_i(cx_we), .reg_addr_i(cx_addr[11:0]), .reg_wdata_i(cx_wdata),
         .reg_ready_o(pcie_ready), .reg_rdata_o(pcie_rdata),
         .hbm_req_o(dma_req_o), .hbm_we_o(dma_we_o), .hbm_addr_o(dma_addr_o),

@@ -320,8 +320,92 @@ mailbox.
 `make pcie-test` trains the link, runs the mailbox round trip, writes and reads
 endpoint memory through the window, DMAs a block each way against a model of HBM
 and checks that the engine will not start while the link is down. In silicon the
-controller and PHY are vendor IP and the endpoint is the other package, which has
-no endpoint of its own yet (README section 9).
+controller and PHY are vendor IP and the endpoint is the other package.
+
+### The board as two packages (`make board-test`, `make board-linux`)
+
+The model of the endpoint inside `pcie_link` is for this die on its own. With
+`EXT_EP` the root complex has the link's pins instead (`lnk_*`; on the die,
+`pcie_lnk_*` with `PCIE_EXT_EP`): every endpoint access goes out one doubleword
+at a time, the request held until the endpoint's ready, and the mailbox
+registers cross the link too -- `MBOX_OUT` is the endpoint's `HOST_MBOX`,
+`MBOX_IN` its `EP_MBOX`, at `EP_REG_BASE`, just above its BAR. That port is the
+one BriansChip's endpoint (`rtl/chip/pcie_ep.sv` there) was built to answer.
+
+`tb/tb_board.cpp` is the board: this die's host cluster and root complex
+(`cluster_with_pcie`, `EXT_EP`) and BriansChip's whole `brians_chip`, each
+verilated from its own repository's RTL, in one executable, with the link's
+pins the only wires between them. (They have to be verilated apart: both repos
+carry the BriansRISCV core under the same module names, in different versions.
+Verilator prefixes each model's classes with its top module's name, so the two
+copies never meet.) `BRIANSCHIP` names a checkout of bcroner/BriansChip; one is
+cloned into `build/` if it is not given. BriansChip's Makefile builds its side
+(`board-lib`) and the program its harts run (`sw/pcie_board.c` there), which
+takes the endpoint's interrupt through that chip's PLIC and answers the
+mailbox.
+
+`make board-test` is bare metal on both sides (`sw/board/host_board.c` here),
+and checks everything the link is for, between the two packages' RTL:
+
+1. the link trains;
+2. the mailbox is answered by the other chip's software, from its interrupt;
+3. what the host writes through the BAR, the chip's own CPU reads;
+4. what the chip's CPU stores, the host reads through the BAR;
+5. a line the chip's CPU has cached reads new after the host rewrites it: the
+   endpoint is a master on that chip's fabric, so its writes invalidate the
+   harts' caches. This step fails, as it should, against a chip built with that
+   invalidation taken out for the endpoint;
+6. the DMA engine moves a block from the chip's memory into this die's HBM,
+   where the host checks and changes it, and back into the chip's memory, where
+   the chip's CPU checks it;
+7. the chip's own count of BAR accesses (58) and of mailbox interrupts (44)
+   match what the host sent.
+
+```
+host: link up, gen 6 x16
+host: the chip's software answered the mailbox
+                                        | chip: endpoint ready
+host: the chip's CPU read what the host wrote through the BAR
+host: the host read what the chip's CPU stored
+host: a line cached over there reads new after a write from here
+host: DMA chip -> die HBM -> chip, checked at both ends
+host: the chip counted every BAR access and every mailbox word
+host: BOARD PASS
+                                        | chip: answered 44 host words, the host moved 58 doublewords through the BAR
+tb-board: 16217 cycles; 660 reads and 78 writes crossed the link, 58 of them the chip's memory; the DMA engine did 16 reads and 16 writes of die HBM
+```
+
+`make board-linux` is the host's Linux and its driver, unchanged, against the
+same chip ([`docs/logs/board-linux-boot.log`](logs/board-linux-boot.log),
+63,161,702 cycles). The probe's mailbox word is now answered by BriansChip's
+software; the window is BriansChip's HBM; and the last command asks the chip,
+over the mailbox, what its own CPU reads where the DMA engine put the word:
+
+```
+[    1.995846] brians-pcie-rc 20000000.pcie-rc: link up, gen 6 x16
+[    2.000052] brians-pcie-rc 20000000.pcie-rc: BriansArch endpoint answered its mailbox
+# cat link                                         -> up gen 6 x16
+# echo 0xbadc0ffee0ddf00d > window; cat window     -> 0xbadc0ffee0ddf00d   (chip memory, 0x100200 in the BAR)
+# echo "0x100200 0x40000 8 1" > dma; cat dma       -> done                 (chip -> die HBM)
+# echo 0 > window; echo "0x100200 0x40000 8 2" > dma; cat window  -> 0xbadc0ffee0ddf00d   (and back)
+# echo 0xa100000000100200 > mbox; cat mbox         -> 0xbadc0ffee0ddf00d   (read by the chip's CPU)
+```
+
+The chip is most of the cost of each cycle (about 7,400 cycles a second with
+its simulator's four harts and two GPU groups), so this run asks BriansChip's
+Makefile for a chip with one hart and one GPU group (about 31,000): the
+endpoint, fabric, HBM ports and the hart that answers are all still there.
+`board-test` runs against both.
+
+One clock drives both packages here. In silicon each has its own and the PHYs
+(vendor IP) cross between them; what this tests is the two packages' logic
+against each other, which until now had each only met a model of the other.
+
+A lesson from building it: with the link down, an access to the window used to
+wait for ever (the register's ready waited for a link access that could not
+start). Harmless against the model, where nothing asked before training, but
+with the mailbox on the link too it would have hung a driver's probe on a dead
+link; such an access now reads zero at once.
 
 ## Linux on the clusters (spec 6.1 and 6.2)
 
@@ -394,10 +478,8 @@ judge progress by the process, not the tail of the file.
 
 ## Not done here
 
-* Each unit's private HBM partition (`0x1_0000_0000` in the unit, which its
-  Linux uses) is still modelled inside the unit, not carried over the mega-lane.
-* The board has not been simulated as two packages: this die's root complex and
-  BriansChip's endpoint are each tested against a model of the other.
+* The board's two packages share one clock in `tb/tb_board.cpp`; the crossing
+  between their clocks is the PHYs', which are vendor IP.
 * A worker gives its partition up only at the next step of its descent, so a
   stop costs the work already in flight; on the small instance of this run
   (2^7 assignments per worker) the workers of a unit finish close enough
