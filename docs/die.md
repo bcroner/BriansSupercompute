@@ -674,7 +674,13 @@ port a unit's Linux takes ten times the cycles to boot (docs/unit.md). The
 rings are in its HBM partition on the die either way, so the network is the
 same.
 
-@@NETFULL@@
+**The die as it is** (`make die-net-linux-full`): two units in two mega-lanes,
+each unit's Linux with its memory in its HBM partition behind the die port, the
+host booting both, bridging their two links and unit 0 pinging unit 1 through
+the host. Many hours of simulation; its result is not recorded here yet.
+
+(The two Linux runs above were started before the controllers went from six
+ALU pipes to two; the bare-metal run and CI are on two.)
 
 A lesson from the bare-metal test, which cost a failed run: **a unit's clock
 comes before its load.** A unit starts with its clock stopped and its RAM is
