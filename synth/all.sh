@@ -18,7 +18,7 @@ $C/backend/rename_10wide.sv $C/backend/issue_queue.sv $C/backend/phys_regfile.sv
 $C/backend/fpu.sv $C/backend/rob_640.sv $C/core/riscv_mclass_top.sv $C/mem/l1i_cache.sv $C/mem/l1d_cache.sv \
 $C/mem/tlb_sv39.sv $C/mem/pmp_check.sv $C/riscv_soc_tile.sv $C/uart16550.sv $C/plic.sv"
 # the controller as the die builds it (Makefile CTRL_VFLAGS)
-CF="-D BRV_WIDTH=2 -D BRV_ROB=32 -D BRV_PREGS=96"
+CF="-D BRV_WIDTH=2 -D BRV_ROB=32 -D BRV_PREGS=96 -D BRV_ALU=2"
 UNIT="$CTRL $LANE rtl/unit/unit.sv"
 DIE="$UNIT rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv \
 rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv"
@@ -42,7 +42,7 @@ for m in pmp_check fetch_10wide decode_10wide tage_predictor fpu rename_10wide e
     run ctrl_$m $m "$CTRL" "$CF" ""
 done
 # the register file with the ports the core gives it (2 * NUM_ALU + 2 read, NUM_ALU + 2 write)
-run ctrl_phys_regfile phys_regfile   "$CTRL" "$CF" "" "NREAD=14 NWRITE=8"
+run ctrl_phys_regfile phys_regfile   "$CTRL" "$CF" "" "NREAD=6 NWRITE=4"
 run ctrl_rob_640  rob_640            "$CTRL" "$CF" "pmp_check fpu"
 # the L1s at 4 lines: the report takes the lines' own flip-flops out, leaving the control
 run ctrl_l1i_cache l1i_cache         "$CTRL" "$CF" "" "LINES=4"

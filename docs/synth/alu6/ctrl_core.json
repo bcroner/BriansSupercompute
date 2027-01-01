@@ -1,13 +1,13 @@
 {
- "cells": 492,
- "area_um2": 37.0,
- "nand2_eq": 635,
- "transistors": 2540,
+ "cells": 482,
+ "area_um2": 36.4,
+ "nand2_eq": 624,
+ "transistors": 2495,
  "flops": 0,
  "unmapped": {},
  "boxes": {
   "$paramod$9cafca723a26299824cfb2f7b5ff3d13828a469a": 1,
-  "$paramod$abb314615e983f6f1693f0fc7eb9fedf0a9ce097": 1,
+  "$paramod$c81c3be32601243dd65cb69a5946a942304c5b63": 1,
   "decode_10wide": 1,
   "exec_21pipe_engine": 1,
   "fetch_10wide": 1,
@@ -20,5 +20,5 @@
  "sram_bits": 0,
  "srams": [],
  "frontend": "sv2v",
- "critical_path_ps": 920.86
+ "critical_path_ps": 805.21
 }

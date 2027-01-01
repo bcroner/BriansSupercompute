@@ -423,13 +423,14 @@ are about 0.8-2.0 mm^2 each.
 **Measured** ([`docs/synthesis.md`](docs/synthesis.md), `make synth`: Yosys to
 the open ASAP7 cell library, transistors at 4 per NAND2 equivalent). The worker
 is 0.32 million transistors, the bottom of its range, so the 65,536 workers are
-21.0 billion. The controller is 4.0 million without its issue queue, so the
-4,352 unit controllers are 17.5 billion. It was 7.0 million when first
+21.0 billion. The controller is 3.2 million without its issue queue, so the
+4,352 unit controllers are 14.1 billion. It was 7.0 million when first
 measured: its physical register file was still sized for BriansRISCV's ten-wide
 core, 384 registers under a reorder buffer of 32. At 96 (`BRV_PREGS`) every run
 takes exactly the cycles it took before and the die has 13 billion fewer
-transistors. Two ALU pipes instead of six would save 3.4 billion more at 6%
-more cycles to boot Linux; that is measured and not taken. The lane's, unit's
+transistors. Two ALU pipes instead of six (`BRV_ALU=2`) then saved 3.4 billion
+more, at 6% more cycles for the host to boot Linux: a decision, taken, and one
+flag to undo. The lane's, unit's
 and mesh's own logic and the issue queue are not measured (the tools ran out
 of memory or could not read them), so the table above stands for those rows.
 
@@ -526,8 +527,7 @@ issue queue, and the die's small blocks are measured; see docs/synthesis.md for
 what is not and why.
 
 Next: the blocks synthesis could not reach, and power, which needs switching
-activity; whether the controllers keep six ALU pipes (3.4 billion transistors
-against 6% of their speed); the units'
+activity; the units'
 own Linux images loaded by the host, with their network bridged; a full
 distribution on the host.
 
