@@ -674,13 +674,43 @@ port a unit's Linux takes ten times the cycles to boot (docs/unit.md). The
 rings are in its HBM partition on the die either way, so the network is the
 same.
 
-**The die as it is** (`make die-net-linux-full`): two units in two mega-lanes,
-each unit's Linux with its memory in its HBM partition behind the die port, the
-host booting both, bridging their two links and unit 0 pinging unit 1 through
-the host. Many hours of simulation; its result is not recorded here yet.
+**Two units, bridged** (`make die-net-linux-bridge`,
+[`die-net-linux-bridge.log`](logs/die-net-linux-bridge.log), 341,301,737
+cycles, on the controllers as they are now, two ALU pipes). Two units in two
+mega-lanes. The host boots both from the same file, puts `bsc0` and `bsc1` in a
+bridge with its own address on it, and each unit pings the host. The host then
+types a ping on unit 0's console, and unit 0 reaches unit 1 through the host:
 
-(The two Linux runs above were started before the controllers went from six
-ALU pipes to two; the bare-metal run and CI are on two.)
+```
+unit0: 3 packets transmitted, 3 packets received, 0% packet loss
+unit0: UNIT-NET-42 unit 0 reached the host
+unit1: 3 packets transmitted, 3 packets received, 0% packet loss
+unit1: UNIT-NET-42 unit 1 reached the host
+unit0: 64 bytes from 10.0.0.3: seq=0 ttl=64 time=15.726 ms
+unit0: 64 bytes from 10.0.0.3: seq=1 ttl=64 time=9.073 ms
+unit0: 2 packets transmitted, 2 packets received, 0% packet loss
+br0		8000.024253430100	no		bsc0
+							bsc1
+```
+
+(The one-unit run above was started before the controllers went from six ALU
+pipes to two.)
+
+**With the units' memory behind the die port** (`make die-net-linux-full`): the
+same two units, bridged, but each unit's Linux keeping its memory in its HBM
+partition, as on the die. This one was
+not completed. It was stopped after ten hours of simulation, with the host
+booted, both units loaded, started and bridged, and neither unit's end of its
+link up yet. A unit's Linux takes about ten times the cycles to boot this way
+(docs/unit.md), three Linuxes were running at under ten thousand cycles a
+second, and the run gave no sign of where the units were, because their
+consoles went only to a file on the host. The testbench now has
+`+unit_consoles`, which prints each unit's console from the die's pins, and the
+target uses it: it is a run for a machine that can be left for a day, and it
+will show its progress. What it would add to the bridged run above is only the
+units' own memory being behind the die port while they network, and that path
+is exercised on bare metal in every die run and under Linux on a unit by itself
+(`make unit-linux-hbm`).
 
 A lesson from the bare-metal test, which cost a failed run: **a unit's clock
 comes before its load.** A unit starts with its clock stopped and its RAM is
