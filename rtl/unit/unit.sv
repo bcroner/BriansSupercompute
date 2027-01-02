@@ -112,6 +112,10 @@ module unit
     input  logic [63:0]             ext_rdata_i,
     // this die-port access belongs to a lane's line, not to a controller
     output logic                    ext_lane_o,
+    // The die's interrupt to this unit: a word is waiting in MBOX_IN (level, in
+    // the die's clock; synchronized here). PLIC source 30. The unit's network
+    // (docs/die.md) is kicked this way, so its Linux need not poll.
+    input  logic                    ext_irq_i,
     // die-port state, for testbenches: {x_beat, x_amo, x_we, lx_done, lx_pending, p_die, pst, xst}
     output logic [15:0]             dbg_die_o
 );
@@ -614,11 +618,18 @@ module unit
         .rx_ready_o(uart_rx_ready_o)
     );
 
+    logic [1:0]  ext_irq_s;                       // from the die's clock into this unit's
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ext_irq_s <= '0;
+        else        ext_irq_s <= {ext_irq_s[0], ext_irq_i};
+    end
+
     logic [31:1] plic_src;
     always_comb begin
-        plic_src    = '0;
-        plic_src[1] = uart_irq;
-        for (int k = 0; k < NL && k < 30; k++) plic_src[2 + k] = l_irq[k];
+        plic_src     = '0;
+        plic_src[1]  = uart_irq;
+        for (int k = 0; k < NL && k < 28; k++) plic_src[2 + k] = l_irq[k];
+        plic_src[30] = ext_irq_s[1];
     end
 
     plic #(.NSRC(31), .NHART(NUM_CORES)) u_plic (

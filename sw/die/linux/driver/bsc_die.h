@@ -45,6 +45,12 @@ struct bsc_char   { unsigned char unit, c; };
 #define BSC_IOC_WAIT   _IOWR('B', 6, struct bsc_wait)
 #define BSC_IOC_PUTC   _IOW('B', 7, struct bsc_putc)
 #define BSC_IOC_IRQS   _IOR('B', 8, __u64)                          /* interrupts taken so far */
+/*
+ * The unit's network (bscnet.h): makes the Ethernet device bsc<unit>, the
+ * host's end of the link to that unit, if it is not there yet. From then on
+ * the unit's network kicks are the kernel's and are not reported by WAIT.
+ */
+#define BSC_IOC_NET    _IOW('B', 9, __u32)
 
 /*
  * /dev/bscpcie: the link to the BriansArch package.

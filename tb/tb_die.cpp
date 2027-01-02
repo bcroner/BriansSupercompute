@@ -37,6 +37,16 @@ int main(int argc, char** argv) {
     std::vector<std::pair<std::string, uint64_t>> host_bins, dctrl_bins;
     bool linux_run = false;
     std::string input, input_after, pass_on;
+    // +plain=TEXT: some other bare-metal programs in +dir (make die-net). The run
+    // passes when the host ends it through tohost with 1 and has printed TEXT;
+    // nothing about getfactors is checked.
+    std::string plain;
+    // +unit_consoles: also print what each unit's UART sends, straight from the
+    // die's pins, as "[unitN] line". Watching only. Without it a unit's console
+    // is seen only if the host's software relays it, and a long run whose units
+    // are still booting shows nothing at all (the two-unit run with the units'
+    // memory behind the die port was stopped after ten hours for that reason).
+    bool unit_consoles = false;
     auto unescape = [](const std::string& v) {
         std::string r;
         for (size_t i = 0; i < v.size(); i++)
@@ -59,6 +69,8 @@ int main(int argc, char** argv) {
         if (!strncmp(argv[i], "+dir=", 5)) dir = argv[i] + 5;
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
+        if (!strncmp(argv[i], "+plain=", 7)) plain = unescape(argv[i] + 7);
+        if (!strcmp(argv[i], "+unit_consoles")) unit_consoles = true;
     }
     elf::Image host, dctrl;
     auto from_bins = [](const std::vector<std::pair<std::string, uint64_t>>& bins, elf::Image& img) {
@@ -142,6 +154,13 @@ int main(int argc, char** argv) {
             dout += c;
             if (c == '\n') { std::printf("dctrl: %s\n", dline.c_str()); dline.clear(); } else dline += c;
         }
+        if (unit_consoles)
+            for (int u = 0; u < NUM_UNITS; u++)
+                if ((t->unit_uart_valid_o >> u) & 1) {
+                    char c = (char)t->unit_uart_data_o[u];
+                    if (c == '\n') { std::printf("[unit%d] %s\n", u, uline[u].c_str()); uline[u].clear(); }
+                    else if (c != '\r') uline[u] += c;
+                }
         if (!first_run && t->unit_running_o) first_run = cyc;
         ran |= (uint64_t)t->unit_running_o;
         if (!all_done && first_run && t->unit_exited_o == ((1ULL << NUM_UNITS) - 1)) {
@@ -155,6 +174,16 @@ int main(int argc, char** argv) {
         std::printf("%s\ntb: %llu cycles: %s\n", hline.c_str(), (unsigned long long)cyc, passed ? "PASS" : "FAIL");
         delete t;
         return passed ? 0 : 1;
+    }
+
+    if (!plain.empty()) {
+        const bool ok = exited && exitv == 1 && out.find(plain) != std::string::npos;
+        std::printf("tb: %d units, %llu cycles; mega-lane hits %llu misses %llu write-backs %llu: %s\n", NUM_UNITS,
+                    (unsigned long long)cyc, (unsigned long long)t->ml_hits_o, (unsigned long long)t->ml_misses_o,
+                    (unsigned long long)t->ml_writebacks_o, ok ? "PASS" : "FAIL");
+        if (!ok) std::printf("tb: exited=%d tohost=0x%llx\n", exited, (unsigned long long)exitv);
+        delete t;
+        return ok ? 0 : 1;
     }
 
     // check the witness the host printed against the instance, independently of the host

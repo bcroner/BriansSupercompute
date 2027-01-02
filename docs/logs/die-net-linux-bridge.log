@@ -1,0 +1,475 @@
+verilator -O2 --cc --exe --build -j 2 -Wno-fatal -Wno-lint -Wno-style --Mdir obj_die2_r1_l1_h1d1_m132local/ \
+  +define+UNIT_LANES=1 +define+BRV_WIDTH=2 +define+BRV_ROB=32 +define+BRV_PREGS=96 +define+BRV_ALU=2 -GNUM_UNITS=2 -GROW_UNITS=1 -GUNIT_LANES=1 -GHOST_HARTS=1 -GDCTRL_HARTS=1 +define+DIE_HBM_MB=132 +define+DIE_UNIT_HBM_LOCAL \
+  --top-module brians_supercompute_die rtl/controller/pkg/riscv_mclass_pkg.sv rtl/controller/frontend/tage_predictor.sv rtl/controller/frontend/fetch_10wide.sv rtl/controller/frontend/decode_10wide.sv rtl/controller/backend/rename_10wide.sv rtl/controller/backend/issue_queue.sv rtl/controller/backend/phys_regfile.sv rtl/controller/backend/exec_21pipe_engine.sv rtl/controller/backend/fpu.sv rtl/controller/backend/rob_640.sv rtl/controller/core/riscv_mclass_top.sv rtl/controller/mem/l1i_cache.sv rtl/controller/mem/l1d_cache.sv rtl/controller/mem/tlb_sv39.sv rtl/controller/mem/pmp_check.sv rtl/controller/riscv_soc_tile.sv rtl/controller/uart16550.sv rtl/controller/plic.sv rtl/worker/worker_pmp.sv rtl/worker/worker_muldiv.sv rtl/worker/worker_core.sv rtl/lane/lane_line_ram.sv rtl/lane/lane.sv rtl/unit/unit.sv rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv /home/claude/brianssupercompute/tb/tb_die.cpp \
+  -CFLAGS "-O2 -std=c++17 -I/home/claude/brianssupercompute/tb -DNUM_UNITS=2" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
+
+OpenSBI v1.6
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : BriansSupercompute die, host cluster, 1 harts
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : ---
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 325 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 69 KB
+Firmware Heap Offset        : 0x48000
+Firmware Heap Size          : 37 KB (total), 2 KB (reserved), 11 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
+Runtime SBI Version         : 2.0
+Standard SBI Extensions     : ipi,pmu,srst,hsm,rfnc,time,base,legacy,dbcn
+Experimental SBI Extensions : sse,fwft
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region01            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region02            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region03            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+Domain0 Region04            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+Domain0 Region05            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000081ff0000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.10
+Boot HART Base ISA          : rv64imafdc
+Boot HART ISA Extensions    : zicntr
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 0 (0x00000000)
+Boot HART Debug Triggers    : 0 triggers
+Boot HART MIDELEG           : 0x0000000000000222
+Boot HART MEDELEG           : 0x000000000000b109
+[    0.000000] Linux version 6.12.0-dirty (root@vm) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #7 SMP Fri Jan  1 14:01:37 PST 2027
+[    0.000000] Machine model: BriansSupercompute die, host cluster, 1 harts
+[    0.000000] SBI specification v2.0 detected
+[    0.000000] SBI implementation ID=0x1 Version=0x10006
+[    0.000000] SBI TIME extension detected
+[    0.000000] SBI IPI extension detected
+[    0.000000] SBI RFENCE extension detected
+[    0.000000] SBI SRST extension detected
+[    0.000000] SBI DBCN extension detected
+[    0.000000] earlycon: sbi0 at I/O port 0x0 (options '')
+[    0.000000] printk: legacy bootconsole [sbi0] enabled
+[    0.000000] OF: reserved mem: 0x0000000080000000..0x000000008003ffff (256 KiB) nomap non-reusable mmode_resv1@80000000
+[    0.000000] OF: reserved mem: 0x0000000080040000..0x000000008005ffff (128 KiB) nomap non-reusable mmode_resv0@80040000
+[    0.000000] Zone ranges:
+[    0.000000]   DMA32    [mem 0x0000000080000000-0x0000000081ffffff]
+[    0.000000]   Normal   empty
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
+[    0.000000]   node   0: [mem 0x0000000080060000-0x0000000081ffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x0000000081ffffff]
+[    0.000000] SBI HSM extension detected
+[    0.000000] riscv: base ISA extensions acdfim
+[    0.000000] riscv: ELF capabilities acdfim
+[    0.000000] percpu: Embedded 13 pages/cpu s21720 r0 d31528 u53248
+[    0.000000] Kernel command line: console=ttyS0 earlycon=sbi swiotlb=noforce sysctl.kernel.threads-max=512
+[    0.000000] Dentry cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 8192
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] rcu: Hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=2 to nr_cpu_ids=1.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] riscv-intc: 64 local interrupts mapped
+[    0.000000] riscv: providing IPIs using SBI IPI extension
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
+[    0.000053] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+[    0.003829] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.005913] pid_max: default: 4096 minimum: 301
+[    0.012183] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.013900] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.098960] ASID allocator disabled (0 bits)
+[    0.109249] rcu: Hierarchical SRCU implementation.
+[    0.110332] rcu: 	Max phase no-delay instances is 1000.
+[    0.141856] smp: Bringing up secondary CPUs ...
+[    0.143433] smp: Brought up 1 node, 1 CPU
+[    0.148445] Memory: 24880K/32768K available (1752K kernel code, 578K rwdata, 355K rodata, 3193K init, 249K bss, 7104K reserved, 0K cma-reserved)
+[    0.166687] devtmpfs: initialized
+[    0.249486] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.251945] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+[    0.302796] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.378329] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.406281] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+[    0.504279] clocksource: Switched to clocksource riscv_clocksource
+[    0.576764] NET: Registered PF_INET protocol family
+[    0.589858] IP idents hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.640603] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.642737] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.645060] TCP established hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.647234] TCP bind hash table entries: 512 (order: 2, 16384 bytes, linear)
+[    0.650356] TCP: Hash tables configured (established 512 bind 512)
+[    0.654590] UDP hash table entries: 128 (order: 0, 4096 bytes, linear)
+[    0.657193] UDP-Lite hash table entries: 128 (order: 0, 4096 bytes, linear)
+[    0.777155] workingset: timestamp_bits=62 max_order=13 bucket_order=0
+[    2.045777] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 1 handlers for 2 contexts.
+[    2.069799] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[    2.199608] printk: legacy console [ttyS0] disabled
+[    2.215127] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[    2.218325] printk: legacy console [ttyS0] enabled
+[    2.218325] printk: legacy console [ttyS0] enabled
+[    2.221097] printk: legacy bootconsole [sbi0] disabled
+[    2.221097] printk: legacy bootconsole [sbi0] disabled
+[    2.353760] brians-pcie-rc 20000000.pcie-rc: link up, gen 6 x16
+[    2.355685] brians-pcie-rc 20000000.pcie-rc: BriansArch endpoint answered its mailbox
+[    2.461179] bsc 4000000000.units: 2 units of 1 lanes, mega-lanes of 1
+[    2.487546] NET: Registered PF_PACKET protocol family
+[    3.145924] clk: Disabling unused clocks
+[   12.796490] Freeing unused kernel image (initmem) memory: 3188K
+[   12.797708] Kernel memory protection not selected by kernel config.
+[   12.812787] Run /init as init process
+
+*** BriansSupercompute die, host cluster: SMP Linux on 1 harts ***
+    the units are /dev/bsc, the link to BriansArch /dev/bscpcie (sw/die/linux/driver/bsc_die.h)
+
+
+
+BusyBox v1.36.1 (2027-01-01 14:01:14 PST) built-in shell (ash)
+
+# bsc info; bsc console > /tmp/u & brctl addbr br0; brctl setfd br0 0; bsc boot 
+0 /lib/unit.bin; bsc boot 1 /lib/unit.bin; brctl addif br0 bsc0; brctl addif br0
+ bsc1; ifconfig bsc0 up; ifconfig bsc1 up; ifconfig br0 10.0.0.1 netmask 255.255
+.255.0 up; until [ $(grep -c UNIT-NET-42 /tmp/u) = 2 ]; do sleep 1; done; bsc ty
+pe 0 "ping -c 2 -W 30 10.0.0.3 && echo PEER-\$((40 + 2))"; until grep -q PEER-42
+ /tmp/u; do sleep 1; done; cat /tmp/u; brctl show; echo DIE-NET-LINUX-$((40 + 2)
+)
+2 units of 1 lanes, mega-lanes of 1; partitions of 64 MB from HBM 0x400000
+bsc: 5647880 bytes of /lib/unit.bin at 0x80000000
+[   17.428586] bsc 4000000000.units: bsc0: the network of unit 0, rings at HBM 0x43d0000
+bsc: unit 0 started
+bsc: 5647880 bytes of /lib/unit.bin at 0x80000000
+[   20.487117] bsc 4000000000.units: bsc1: the network of unit 1, rings at HBM 0x83d0000
+bsc: unit 1 started
+[   20.537701] br0: port 1(bsc0) entered blocking state
+[   20.538927] br0: port 1(bsc0) entered disabled state
+[   20.541028] bsc 4000000000.units bsc0: entered allmulticast mode
+[   20.551421] bsc 4000000000.units bsc0: entered promiscuous mode
+[   20.610963] br0: port 2(bsc1) entered blocking state
+[   20.612982] br0: port 2(bsc1) entered disabled state
+[   20.614290] bsc 4000000000.units bsc1: entered allmulticast mode
+[   20.625021] bsc 4000000000.units bsc1: entered promiscuous mode
+[   23.380319] br0: port 1(bsc0) entered blocking state
+[   23.381580] br0: port 1(bsc0) entered forwarding state
+[   26.509142] br0: port 2(bsc1) entered blocking state
+[   26.510401] br0: port 2(bsc1) entered forwarding state
+unit0: 
+unit0: OpenSBI v1.6
+unit0:    ____                    _____ ____ _____
+unit0:   / __ \                  / ____|  _ \_   _|
+unit0:  | |  | |_ __   ___ _ __ | (___ | |_) || |
+unit0:  | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+unit0:  | |__| | |_) |  __/ | | |____) | |_) || |_
+unit0:   \____/| .__/ \___|_| |_|_____/|____/_____|
+unit0:         | |
+unit0:         |_|
+unit0: 
+unit0: Platform Name               : BriansSupercompute unit, 1 lanes
+unit0: Platform Features           : medeleg
+unit0: Platform HART Count         : 2
+unit0: Platform IPI Device         : aclint-mswi
+unit0: Platform Timer Device       : aclint-mtimer @ 10000000Hz
+unit0: Platform Console Device     : uart8250
+unit0: Platform HSM Device         : ---
+unit0: Platform PMU Device         : ---
+unit0: Platform Reboot Device      : ---
+unit0: Platform Shutdown Device    : ---
+unit0: Platform Suspend Device     : ---
+unit0: Platform CPPC Device        : ---
+unit0: Firmware Base               : 0x80000000
+unit0: Firmware Size               : 337 KB
+unit0: Firmware RW Offset          : 0x40000
+unit0: Firmware RW Size            : 81 KB
+unit0: Firmware Heap Offset        : 0x4a000
+unit0: Firmware Heap Size          : 41 KB (total), 2 KB (reserved), 11 KB (used), 27 KB (free)
+unit0: Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
+unit0: Runtime SBI Version         : 2.0
+unit0: Standard SBI Extensions     : ipi,pmu,hsm,rfnc,time,base,legacy,dbcn
+unit0: Experimental SBI Extensions : sse,fwft
+unit0: 
+unit0: Domain0 Name                : root
+unit0: Domain0 Boot HART           : 0
+unit0: Domain0 HARTs               : 0*,1*
+unit0: Domain0 Region00            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+unit0: Domain0 Region01            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+unit0: Domain0 Region02            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+unit0: Domain0 Region03            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+unit0: Domain0 Region04            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+unit0: Domain0 Region05            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+unit0: Domain0 Next Address        : 0x0000000080200000
+unit0: Domain0 Next Arg1           : 0x00000000807f0000
+unit0: Domain0 Next Mode           : S-mode
+unit0: Domain0 SysReset            : yes
+unit0: Domain0 SysSuspend          : yes
+unit0: 
+unit0: Boot HART ID                : 0
+unit0: Boot HART Domain            : root
+unit0: Boot HART Priv Version      : v1.10
+unit0: Boot HART Base ISA          : rv64imafdc
+unit0: Boot HART ISA Extensions    : zicntr
+unit0: Boot HART PMP Count         : 16
+unit0: Boot HART PMP Granularity   : 2 bits
+unit0: Boot HART PMP Address Bits  : 54
+unit0: Boot HART MHPM Info         : 0 (0x00000000)
+unit0: Boot HART Debug Triggers    : 0 triggers
+unit0: Boot HART MIDELEG           : 0x0000000000000222
+unit0: Boot HART MEDELEG           : 0x000000000000b109
+unit0: [    0.000000] Linux version 6.12.0-dirty (root@[    0.000000] Zone ranges:
+unit0: [    0.000000]   DMA32    [mem 0x0000000080000000-0x00000000ffffffff]
+unit0: [    0.000000]   Normal   [mem 0x0000000100000000-0x0000000103ffffff]
+unit0: [    0.000000] Movable zone start for each node
+unit0: [    0.000000] Early memory node ranges
+unit0: [    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
+unit0: [    0.000000]   node   0: [mem 0x0000000080060000-0x00000000807fffff]
+unit0: [    0.000000]   node   0: [mem 0x0000000100000000-0x0000000103fcffff]
+unit0: [    0.000000]   node   0: [mem 0x0000000103fd0000-0x0000000103ffffff]
+unit0: [    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x0000000103ffffff]
+unit0: [    0.000000] On node 0, zone Normal: 30720 pages in unavailable ranges
+unit0: [    0.000000] On node 0, zone Normal: 16384 pages in unavailable ranges
+unit0: [    0.000000] SBI HSM extension detected
+unit0: [    0.000000] riscv: base ISA extensions acdfim
+unit0: [    0.000000] riscv: ELF capabilities acdfim
+unit0: [    0.000000] percpu: Embedded 13 pages/cpu s21720 r0 d31528 u53248
+unit0: [    0.000000] Kernel command line: console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce
+unit0: [    0.000000] Dentry cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+unit0: [    0.000000] Inode-cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+unit0: [    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 18432
+unit0: [    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+unit0: [    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=2, Nodes=1
+unit0: [    0.000000] rcu: Hierarchical RCU implementation.
+unit0: [    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=17 to nr_cpu_ids=2.
+unit0: [    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+unit0: [    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+unit0: [    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+unit0: [    0.000000] riscv-intc: 64 local interrupts mapped
+unit0: [    0.000000] riscv: providing IPIs using SBI IPI extension
+unit0: [    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+unit0: [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
+unit0: [    0.000053] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+unit1: 
+unit1: OpenSBI v1.6
+unit1:    ____                    _____ ____ _____
+unit1:   / __ \                  / ____|  _ \_   _|
+unit1:  | |  | |_ __   ___ _ __ | (___ | |_) || |
+unit1:  | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+unit1:  | |__| | |_) |  __/ | | |____) | |_) || |_
+unit1:   \____/| .__/ \___|_| |_|_____/|____/_____|
+unit1:         | |
+unit1:         |_|
+unit1: 
+unit0: [    0.004625] Calibrating delay[    1.537548] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 2 handlers for 4 contexts.
+unit0: [    1.557090] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+unit0: [    1.600845] printk: legacy console [ttyS0] disabled
+unit0: [    1.616835] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+unit0: [    1.620338] printk: legacy console [ttyS0] enabled
+unit0: [    1.620338] printk: legacy console [ttyS0] enabled
+unit0: [    1.623631] printk: legacy bootconsole [sbi0] disabled
+unit0: [    1.623631] printk: legacy bootconsole [sbi0] disabled
+unit0: [    1.697841] bscnet 7f00000000.bscnet: unit 0: eth0, rings at HBM 0x43d0000
+unit0: [    1.722876] NET: Registered PF_PACKET protocol family
+unit1: Platform Name               : BriansSupercompute unit, 1 lanes
+unit1: Platform Features           : medeleg
+unit1: Platform HART Count         : 2
+unit1: Platform IPI Device         : aclint-mswi
+unit1: Platform Timer Device       : aclint-mtimer @ 10000000Hz
+unit1: Platform Console Device     : uart8250
+unit1: Platform HSM Device         : ---
+unit1: Platform PMU Device         : ---
+unit1: Platform Reboot Device      : ---
+unit1: Platform Shutdown Device    : ---
+unit1: Platform Suspend Device     : ---
+unit1: Platform CPPC Device        : ---
+unit1: Firmware Base               : 0x80000000
+unit1: Firmware Size               : 337 KB
+unit1: Firmware RW Offset          : 0x40000
+unit1: Firmware RW Size            : 81 KB
+unit1: Firmware Heap Offset        : 0x4a000
+unit1: Firmware Heap Size          : 41 KB (total), 2 KB (reserved), 11 KB (used), 27 KB (free)
+unit1: Firmware Scratch Size       : 4096 B (total), 432 B (used), 3664 B (free)
+unit1: Runtime SBI Version         : 2.0
+unit1: Standard SBI Extensions     : ipi,pmu,hsm,rfnc,time,base,legacy,dbcn
+unit1: Experimental SBI Extensions : sse,fwft
+unit1: 
+unit1: Domain0 Name                : root
+unit1: Domain0 Boot HART           : 0
+unit1: Domain0 HARTs               : 0*,1*
+unit1: Domain0 Region00            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+unit1: Domain0 Region01            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+unit1: Domain0 Region02            : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+unit1: Domain0 Region03            : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+unit1: Domain0 Region04            : 0x000000000c000000-0x000000000fffffff M: (I,R,W) S/U: (R,W)
+unit1: Domain0 Region05            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+unit1: Domain0 Next Address        : 0x0000000080200000
+unit1: Domain0 Next Arg1           : 0x00000000807f0000
+unit1: Domain0 Next Mode           : S-mode
+unit1: Domain0 SysReset            : yes
+unit1: Domain0 SysSuspend          : yes
+unit1: 
+unit1: Boot HART ID                : 0
+unit1: Boot HART Domain            : root
+unit1: Boot HART Priv Version      : v1.10
+unit1: Boot HART Base ISA          : rv64imafdc
+unit1: Boot HART ISA Extensions    : zicntr
+unit1: Boot HART PMP Count         : 16
+unit1: Boot HART PMP Granularity   : 2 bits
+unit0: [    2.071390] clk: Disabling unused clocks
+unit1: Boot HART PMP Address Bits  : 54
+unit1: Boot HART MHPM Info         : 0 (0x00000000)
+unit1: Boot HART Debug Triggers    : 0 triggers
+unit1: Boot HART MIDELEG           : 0x0000000000000222
+unit1: Boot HART MEDELEG           : 0x000000000000b109
+unit1: [    0.000000] Linux version 6.12.0-dirty (root@[    0.000000] Zone ranges:
+unit1: [    0.000000]   DMA32    [mem 0x0000000080000000-0x00000000ffffffff]
+unit1: [    0.000000]   Normal   [mem 0x0000000100000000-0x0000000103ffffff]
+unit1: [    0.000000] Movable zone start for each node
+unit1: [    0.000000] Early memory node ranges
+unit1: [    0.000000]   node   0: [mem 0x0000000080000000-0x000000008005ffff]
+unit1: [    0.000000]   node   0: [mem 0x0000000080060000-0x00000000807fffff]
+unit1: [    0.000000]   node   0: [mem 0x0000000100000000-0x0000000103fcffff]
+unit1: [    0.000000]   node   0: [mem 0x0000000103fd0000-0x0000000103ffffff]
+unit1: [    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x0000000103ffffff]
+unit1: [    0.000000] On node 0, zone Normal: 30720 pages in unavailable ranges
+unit1: [    0.000000] On node 0, zone Normal: 16384 pages in unavailable ranges
+unit1: [    0.000000] SBI HSM extension detected
+unit1: [    0.000000] riscv: base ISA extensions acdfim
+unit1: [    0.000000] riscv: ELF capabilities acdfim
+unit1: [    0.000000] percpu: Embedded 13 pages/cpu s21720 r0 d31528 u53248
+unit1: [    0.000000] Kernel command line: console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce
+unit1: [    0.000000] Dentry cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+unit1: [    0.000000] Inode-cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+unit1: [    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 18432
+unit1: [    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+unit1: [    0.000000] SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=2, Nodes=1
+unit1: [    0.000000] rcu: Hierarchical RCU implementation.
+unit1: [    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=17 to nr_cpu_ids=2.
+unit1: [    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+unit1: [    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+unit1: [    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+unit1: [    0.000000] riscv-intc: 64 local interrupts mapped
+unit1: [    0.000000] riscv: providing IPIs using SBI IPI extension
+unit1: [    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+unit1: [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
+unit1: [    0.000053] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+unit1: [    0.004625] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+unit1: [    0.007238] pid_max: default: 4096 minimum: 301
+unit1: [    0.013091] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+unit1: [    0.014845] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+unit1: [    0.100234] ASID allocator disabled (0 bits)
+unit1: [    0.110619] rcu: Hierarchical SRCU implementation.
+unit1: [    0.111700] rcu: 	Max phase no-delay instances is 1000.
+unit1: [    0.145759] smp: Bringing up secondary CPUs ...
+unit1: [    0.189163] smp: Brought up 1 node, 2 CPUs
+unit1: [    0.207559] Memory: 47728K/73728K available (1743K kernel code, 583K rwdata, 346K rodata, 790K init, 250K bss, 25028K reserved, 0K cma-reserved)
+unit1: [    0.226555] devtmpfs: initialized
+unit0: [    3.342455] Freeing unused kernel image (initmem) memory: 788K
+unit0: [    3.343696] Kernel memory protection not selected by kernel config.
+unit0: [    3.371147] Run /init as init process
+unit1: [    0.321679] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+unit1: [    0.324084] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+unit1: [    0.375374] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+unit1: [    0.566494] clocksource: Switched to clocksource riscv_clocksource
+unit1: [    0.644067] NET: Registered PF_INET protocol family
+unit1: [    0.657059] IP idents hash table entries: 2048 (order: 2, 16384 bytes, linear)
+unit1: [    0.708071] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+unit1: [    0.710668] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+unit1: [    0.712518] TCP established hash table entries: 512 (order: 0, 4096 bytes, linear)
+unit1: [    0.715150] TCP bind hash table entries: 512 (order: 2, 16384 bytes, linear)
+unit1: [    0.717803] TCP: Hash tables configured (established 512 bind 512)
+unit1: [    0.722731] UDP hash table entries: 128 (order: 0, 4096 bytes, linear)
+unit1: [    0.724864] UDP-Lite hash table entries: 128 (order: 0, 4096 bytes, linear)
+unit0: 
+unit1: [    0.770476] workingset: timestamp_bits=62 max_order=14 bucket_order=0
+unit0: *** BriansSupercompute unit: SMP Linux on 2 controllers, 8 MB unit RAM + HBM ***
+unit0:     lanerun NL LANE...   runs a job on lanes and checks it (see /proc/device-tree)
+unit0: 
+unit0:     network: eth0 is 10.0.0.2, the host 10.0.0.1
+unit0: PING 10.0.0.1 (10.0.0.1): 56 data bytes
+unit0: 64 bytes from 10.0.0.1: seq=0 ttl=64 time=16.071 ms
+unit0: 
+unit0: 
+unit0: BusyBox v1.36.1 (2027-01-01 11:27:15 PST) built-in shell (ash)
+unit0: 
+unit1: [    1.536774] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 2 handlers for 4 contexts.
+unit1: [    1.555707] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+unit1: [    1.600425] printk: legacy console [ttyS0] disabled
+unit1: [    1.616320] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+unit1: [    1.619685] printk: legacy console [ttyS0] enabled
+unit1: [    1.619685] printk: legacy console [ttyS0] enabled
+unit1: [    1.622472] printk: legacy bootconsole [sbi0] disabled
+unit1: [    1.622472] printk: legacy bootconsole [sbi0] disabled
+unit1: [    1.763045] bscnet 7f00000000.bscnet: unit 1: eth0, rings at HBM 0x83d0000
+unit1: [    1.788001] NET: Registered PF_PACKET protocol family
+unit1: [    2.111161] clk: Disabling unused clocks
+unit0: # 64 bytes from 10.0.0.1: seq=1 ttl=64 time=8.107 ms
+unit0: 64 bytes from 10.0.0.1: seq=2 ttl=64 time=7.983 ms
+unit0: 
+unit0: --- 10.0.0.1 ping statistics ---
+unit0: 3 packets transmitted, 3 packets received, 0% packet loss
+unit0: round-trip min/avg/max = 7.983/10.720/16.071 ms
+unit0: UNIT-NET-42 unit 0 reached the host
+unit0: 
+unit1: [    3.351308] Freeing unused kernel image (initmem) memory: 788K
+unit1: [    3.352563] Kernel memory protection not selected by kernel config.
+unit1: [    3.383164] Run /init as init process
+unit1: 
+unit1: *** BriansSupercompute unit: SMP Linux on 2 controllers, 8 MB unit RAM + HBM ***
+unit1:     lanerun NL LANE...   runs a job on lanes and checks it (see /proc/device-tree)
+unit1: 
+unit1:     network: eth0 is 10.0.0.3, the host 10.0.0.1
+unit1: PING 10.0.0.1 (10.0.0.1): 56 data bytes
+unit1: 64 bytes from 10.0.0.1: seq=0 ttl=64 time=17.342 ms
+unit1: 
+unit1: 
+unit1: BusyBox v1.36.1 (2027-01-01 11:27:15 PST) built-in shell (ash)
+unit1: 
+unit1: # 64 bytes from 10.0.0.1: seq=1 ttl=64 time=7.970 ms
+unit1: 64 bytes from 10.0.0.1: seq=2 ttl=64 time=7.969 ms
+unit1: 
+unit1: --- 10.0.0.1 ping statistics ---
+unit1: 3 packets transmitted, 3 packets received, 0% packet loss
+unit1: round-trip min/avg/max = 7.969/11.093/17.342 ms
+unit1: UNIT-NET-42 unit 1 reached the host
+unit1: 
+unit0: # ping -c 2 -W 30 10.0.0.3 && echo PEER-$((40 + 2))
+unit0: PING 10.0.0.3 (10.0.0.3): 56 data bytes
+unit0: 64 bytes from 10.0.0.3: seq=0 ttl=64 time=15.726 ms
+unit0: 64 bytes from 10.0.0.3: seq=1 ttl=64 time=9.073 ms
+unit0: 
+unit0: --- 10.0.0.3 ping statistics ---
+unit0: 2 packets transmitted, 2 packets received, 0% packet loss
+unit0: round-trip min/avg/max = 9.073/12.399/15.726 ms
+unit0: PEER-42
+bridge name	bridge id		STP enabled	interfaces
+br0		8000.024253430100	no		bsc0
+							bsc1
+DIE-NET-LINUX-42
+tb: 341301737 cycles: PASS

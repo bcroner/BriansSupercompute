@@ -59,6 +59,7 @@ the unit's own map, docs/unit.md):
 | `+ 0x10` | `ML_CLEAN` (write an HBM offset): write that line back to HBM |
 | `+ 0x18` | `ML_FLUSH` (write an HBM offset): write it back and drop it |
 | `+ 0x20`, `+ 0x28`, `+ 0x30` | `UNIT_ID`, `NUM_UNITS`, `ROW_UNITS` (read only) |
+| PLIC source 30 | a cluster has written `MBOX_TO`; held until the unit reads `MBOX_IN` |
 | `+ 0x38` | `HBM_OFF`: the HBM offset of this unit's partition (read only) |
 | `+ 0x40`, `+ 0x48` | `PART_BASE`, `PART_BYTES` (read only) |
 
@@ -393,6 +394,70 @@ less above a few thousand assignments per partition, see
 fail when broken: with lane controllers checksumming one word too few, every
 unit reports code 1 and the host fails the run.
 
+## A distribution on the host (`make cluster-distro`)
+
+The host's other Linux images are a BusyBox in an initramfs. This one
+(`sw/die/linux/build-distro.sh`) is the base of a distribution:
+
+* **The kernel** is the cluster's, with what a distribution expects of one on
+  top (`sw/die/linux/distro.config`): the options systemd's README lists,
+  cgroups and namespaces, ptys, tmpfs and devtmpfs, ext4, squashfs and overlay,
+  loop devices, loadable modules, IPv4, IPv6, bridging and netfilter.
+* **The root file system** is Ubuntu 24.04 for riscv64, from Ubuntu's own
+  packages: debootstrap's first stage, and the rest of the minimal base (apt,
+  iproute2 and so on) unpacked over it. 130 MB, 69 MB as a squashfs image.
+* **It lives in die HBM**, the only storage the die has. The device tree puts a
+  `pmem-region` node on the part of the HBM window where the image is and
+  Linux's own pmem driver makes `/dev/pmem0` of it: no new driver. The host's
+  die port moves one doubleword at a time, so it is a slow disk.
+
+`make cluster-distro` boots it on the host cluster with 256 MB
+([`cluster-distro-boot.log`](logs/cluster-distro-boot.log), 629,282,026
+cycles, 1,055,111 doublewords read from HBM):
+
+```
+VFS: Mounted root (squashfs filesystem) readonly on device 259:0.
+Run /sbin/init-sim as init process
+*** Ubuntu 24.04 LTS (riscv64) on the BriansSupercompute host cluster ***
+    Linux 6.12.0-dirty, 1 hart(s); root is /dev/pmem0 squashfs in die HBM
+root@(none):/# head -2 /etc/os-release; uname -srm; dpkg --version | head -1; apt --version; ...
+PRETTY_NAME="Ubuntu 24.04 LTS"
+Linux 6.12.0-dirty riscv64
+Debian 'dpkg' package management program version 1.22.6 (riscv64).
+apt 2.7.14 (riscv64)
+302                                   (programs in /usr/bin)
+/dev/root        70M   70M     0 100% /
+Mem:             245          12         224           0          14         233
+```
+
+So Ubuntu's own bash, coreutils, dpkg, apt and iproute2, dynamically linked
+against Ubuntu's glibc, run on these cores unchanged.
+
+What this is not, and why:
+
+* **The packages are unpacked, not configured.** debootstrap's second stage
+  runs every package's own scripts on the target, which is minutes of dpkg on a
+  real machine and far beyond a simulation that takes ten minutes to start
+  bash. It is the first thing to run on the machine
+  (`/debootstrap/debootstrap --second-stage`); the image carries everything it
+  needs.
+* **systemd has not been started**, for the same reason; the kernel is given
+  `init=/sbin/init-sim`, a script that mounts what a shell needs. The kernel
+  has what systemd asks for, and that is untested until it runs.
+* **The image is read-only** (squashfs). A machine would copy it to writable
+  storage first, or mount an overlay; the kernel has both.
+* Nothing here was checked against a second implementation: this run trusts the
+  RTL simulation, and the first real boot is where that trust gets tested.
+
+Two lessons. The first image could not find `/bin/bash`: Ubuntu's `/bin`,
+`/sbin` and `/lib` are links into `/usr`, and unpacking a package that still
+ships files under them straight onto the root replaced the links with
+directories. Packages are now unpacked aside and moved under `/usr`, and the
+build stops if a link is gone. And starting a program is slow here in a way
+worth knowing about: ten minutes of simulation from `Run /sbin/init-sim` to
+bash's first line, nearly all of it reading and inflating 128 KB squashfs
+blocks one doubleword at a time.
+
 ## The mesh alone (`make mesh-test`)
 
 `tb/tb_mesh.cpp`: every unit and both edge ports issue random reads, writes
@@ -537,11 +602,124 @@ contiguous region, and at 16 MB SPARSEMEM cannot even allocate its section map.
 | host | 1 | 56,220,612 | [`die-host-cluster-linux-boot.log`](logs/die-host-cluster-linux-boot.log) |
 | dctrl | 3 | 48,087,311 | [`die-dctrl-cluster-linux-boot.log`](logs/die-dctrl-cluster-linux-boot.log) |
 
+## The units' network (spec 7.2, 7.5)
+
+Each unit has one point-to-point Ethernet link to the host. The spec asked for
+virtio-net over the mailbox; what is built is smaller and needs no device model
+on either side: two rings of frames in the unit's own HBM partition, and the
+mailbox as the doorbell. `sw/die/linux/driver/bscnet.h` is the whole protocol,
+and the same file is compiled into the unit's Linux driver, the host's, and the
+bare-metal test.
+
+* **Where.** The 128 KB below the lane-job area at the top of the unit's
+  partition. The unit reaches it through the die port's HBM window at the
+  offset the die tells it (`HBM_OFF`), the host at the same place in its own
+  HBM window; both go through the unit's mega-lane cache, so they see the same
+  bytes. A unit's device tree reserves it.
+* **Rings.** Sixteen slots of 2 KB each way, a doubleword of length and then
+  the frame; free-running produce and consume counters, each written by one
+  end only.
+* **Kicks.** After putting a frame, or taking one from a full ring, an end
+  tells the other to look. The unit writes `MBOX_OUT`, which is the host's unit
+  event (PLIC source 2) as before. The host writes `MBOX_TO`, and that now
+  interrupts the unit: the die holds the unit's **PLIC source 30** from a
+  cluster's write of `MBOX_TO` until the unit reads `MBOX_IN`
+  (`mbox_pend` in the die, `ext_irq_i` on the unit, synchronized into the
+  unit's clock). Before this a unit could only poll its mailbox.
+* **The host's end** is in the die's driver: `BSC_IOC_NET` makes `bsc<unit>`,
+  an Ethernet device, and from then on that unit's network kicks are the
+  kernel's and are not reported to user space. Bridge the devices
+  (`brctl addif br0 bsc0 ...`) and the units reach each other.
+* **The unit's end** is `sw/unit/linux/bscnet_unit.c`, `eth0` there. The link
+  is up when the host has made its device and the unit has opened its own, in
+  either order.
+* **`bsc`** (`sw/die/linux/bsc.c`) is the units from the host's shell: `bsc
+  boot 0 /lib/unit.bin` starts a unit's clock, loads that file into its RAM,
+  makes its network device and releases it; `bsc console` prints what units
+  print; `bsc type` types on a unit's console.
+
+Three runs, each on the die's own RTL:
+
+**Bare metal** (`make die-net`, in CI, 2,282,292 cycles). Two units. The host
+sends each 48 frames of every length from 60 to 1,514 bytes, three times what a
+ring holds, as fast as the ring takes them; the unit, asleep until the die
+interrupts it, checks each and sends it back inverted; the host checks each
+echo. The unit leaves through its finisher with how many frames it took,
+whether any was wrong and whether it was ever interrupted, and the host checks
+all three.
+
+**Linux at both ends** (`make die-net-linux`,
+[`die-net-linux.log`](logs/die-net-linux.log), 290,929,820 cycles). One unit.
+The host boots, loads the unit's Linux - 5.6 MB, a file in the host's own file
+system - into the unit through the driver, makes `bsc0` and starts the unit.
+The unit's Linux boots, brings up `eth0` and pings the host; the host pings the
+unit:
+
+```
+# bsc boot 0 /lib/unit.bin
+bsc: 5647880 bytes of /lib/unit.bin at 0x80000000
+bsc 4000000000.units: bsc0: the network of unit 0, rings at HBM 0x43d0000
+bsc: unit 0 started
+unit0: 3 packets transmitted, 3 packets received, 0% packet loss
+unit0: UNIT-NET-42 unit 0 reached the host
+# ping -c 2 -W 30 10.0.0.2
+64 bytes from 10.0.0.2: seq=0 ttl=64 time=9.422 ms
+64 bytes from 10.0.0.2: seq=1 ttl=64 time=9.052 ms
+2 packets transmitted, 2 packets received, 0% packet loss
+```
+
+In this run the unit's Linux keeps its memory inside the unit
+(`DIE_UNIT_HBM=local`, simulation only), because with its memory behind the die
+port a unit's Linux takes ten times the cycles to boot (docs/unit.md). The
+rings are in its HBM partition on the die either way, so the network is the
+same.
+
+**Two units, bridged** (`make die-net-linux-bridge`,
+[`die-net-linux-bridge.log`](logs/die-net-linux-bridge.log), 341,301,737
+cycles, on the controllers as they are now, two ALU pipes). Two units in two
+mega-lanes. The host boots both from the same file, puts `bsc0` and `bsc1` in a
+bridge with its own address on it, and each unit pings the host. The host then
+types a ping on unit 0's console, and unit 0 reaches unit 1 through the host:
+
+```
+unit0: 3 packets transmitted, 3 packets received, 0% packet loss
+unit0: UNIT-NET-42 unit 0 reached the host
+unit1: 3 packets transmitted, 3 packets received, 0% packet loss
+unit1: UNIT-NET-42 unit 1 reached the host
+unit0: 64 bytes from 10.0.0.3: seq=0 ttl=64 time=15.726 ms
+unit0: 64 bytes from 10.0.0.3: seq=1 ttl=64 time=9.073 ms
+unit0: 2 packets transmitted, 2 packets received, 0% packet loss
+br0		8000.024253430100	no		bsc0
+							bsc1
+```
+
+(The one-unit run above was started before the controllers went from six ALU
+pipes to two.)
+
+**With the units' memory behind the die port** (`make die-net-linux-full`): the
+same two units, bridged, but each unit's Linux keeping its memory in its HBM
+partition, as on the die. This one was
+not completed. It was stopped after ten hours of simulation, with the host
+booted, both units loaded, started and bridged, and neither unit's end of its
+link up yet. A unit's Linux takes about ten times the cycles to boot this way
+(docs/unit.md), three Linuxes were running at under ten thousand cycles a
+second, and the run gave no sign of where the units were, because their
+consoles went only to a file on the host. The testbench now has
+`+unit_consoles`, which prints each unit's console from the die's pins, and the
+target uses it: it is a run for a machine that can be left for a day, and it
+will show its progress. What it would add to the bridged run above is only the
+units' own memory being behind the die port while they network, and that path
+is exercised on bare metal in every die run and under Linux on a unit by itself
+(`make unit-linux-hbm`).
+
+A lesson from the bare-metal test, which cost a failed run: **a unit's clock
+comes before its load.** A unit starts with its clock stopped and its RAM is
+loaded on its own clock, so words loaded first are silently lost and the unit
+starts on an empty memory. The die's own job started the clocks first and never
+met it. `bsc boot` does it in the right order; `bsc load` alone does not check.
+
 ## Not done here
 
-* The units' network (virtio-net over the mailbox, spec 7.2 and 7.5) is not
-  there. The units in a die run are bare metal; the unit's own Linux
-  ([docs/unit.md](unit.md)) has not been booted on the die.
 * The board's two packages share one clock in `tb/tb_board.cpp`; the crossing
   between their clocks is the PHYs', which are vendor IP.
 * A worker gives its partition up only at the next step of its descent, so a

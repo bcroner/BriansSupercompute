@@ -20,6 +20,10 @@
 #   make pcie-test      the board link to the BriansArch package on its own
 #   make die-linux      Linux on the host and die-controller clusters, driving the same run
 #   make cluster-linux-pcie  the host's shell driving the board link (spec 9)
+#   make die-net        the units' network on the die, bare metal (two units)
+#   make die-net-linux  the same under Linux at both ends: the host boots a unit's Linux and they ping
+#   make die-net-linux-bridge  two units, bridged on the host; unit 0 pings unit 1
+#   make cluster-distro a distribution on the host: Ubuntu 24.04 from an image in HBM
 #   make synth          every block through Yosys to ASAP7 cells (docs/synthesis.md)
 #   make board-test     the board as two packages: this die's root complex against BriansChip's own RTL
 #   make board-linux    the same with the host's Linux and its PCIe driver
@@ -242,7 +246,13 @@ PLANT       ?=
 LOW         ?=
 DIE_RTL := $(UNIT_RTL) rtl/die/hbm3.sv rtl/mesh/megalane_mesh.sv rtl/die/die_cluster.sv rtl/die/pcie_link.sv rtl/die/unit_clock.sv rtl/die/unit_port_cdc.sv rtl/die/async_fifo.sv rtl/die/brians_supercompute_die.sv
 DIE_G   := -GNUM_UNITS=$(NUM_UNITS) -GROW_UNITS=$(ROW_UNITS) -GUNIT_LANES=$(UNIT_LANES) -GHOST_HARTS=$(HOST_HARTS) -GDCTRL_HARTS=$(DCTRL_HARTS)
-DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)/Vbrians_supercompute_die
+# DIE_HBM_MB: the simulated die's HBM (default 16). DIE_UNIT_HBM=local: each
+# unit's Linux memory inside the unit instead of behind its die port, for
+# simulation speed (rtl/die/brians_supercompute_die.sv, UNIT_HBM_VIA_DIE).
+DIE_HBM_MB   ?=
+DIE_UNIT_HBM ?=
+DIE_X   := $(if $(DIE_HBM_MB),+define+DIE_HBM_MB=$(DIE_HBM_MB)) $(if $(filter local,$(DIE_UNIT_HBM)),+define+DIE_UNIT_HBM_LOCAL)
+DSIM    := obj_die$(NUM_UNITS)_r$(ROW_UNITS)_l$(UNIT_LANES)_h$(HOST_HARTS)d$(DCTRL_HARTS)$(if $(DIE_HBM_MB),_m$(DIE_HBM_MB))$(DIE_UNIT_HBM)/Vbrians_supercompute_die
 
 # Mega-lane mesh and HBM alone: random RD/WR/CLEAN/FLUSH from every unit and both edge
 # ports against a golden memory, with 4-line slices so lines are evicted all the time,
@@ -292,7 +302,7 @@ worker-sat3: build/tb_worker_sat3
 
 $(DSIM): $(DIE_RTL) tb/tb_die.cpp tb/elf.hpp
 	verilator -O2 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir $(dir $(DSIM)) \
-	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) \
+	  +define+UNIT_LANES=$(UNIT_LANES) $(CTRL_VFLAGS) $(DIE_G) $(DIE_X) \
 	  --top-module brians_supercompute_die $(DIE_RTL) $(CURDIR)/tb/tb_die.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb -DNUM_UNITS=$(NUM_UNITS)" > obj_die.log 2>&1 || (grep -m20 -E "%Error|error" obj_die.log; false)
 
@@ -361,9 +371,9 @@ $(DCTRL_IMG):
 # days the whole die would take.
 CLUSTER_HARTS ?= $(HOST_HARTS)
 CLUSTER_RAM   ?= $(DIE_LINUX_RAM)
-CLSIM := obj_cluster$(CLUSTER_HARTS)/Vdie_cluster
+CLSIM := obj_cluster$(CLUSTER_HARTS)$(if $(filter-out 32,$(CLUSTER_RAM)),_m$(CLUSTER_RAM))/Vdie_cluster
 $(CLSIM): $(CTRL_RTL) rtl/die/die_cluster.sv tb/tb_cluster.cpp
-	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir obj_cluster$(CLUSTER_HARTS) \
+	verilator -O3 --cc --exe --build -j $(JOBS) -Wno-fatal -Wno-lint -Wno-style --Mdir $(dir $(CLSIM)) \
 	  $(CTRL_VFLAGS) -GNH=$(CLUSTER_HARTS) -GRAM_BYTES=$$(( $(CLUSTER_RAM) * 1024 * 1024 )) \
 	  --top-module die_cluster $(CTRL_RTL) rtl/die/die_cluster.sv $(CURDIR)/tb/tb_cluster.cpp \
 	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/tb" > obj_cluster.log 2>&1 || (grep -m20 -E "%Error|error" obj_cluster.log; false)
@@ -389,6 +399,69 @@ cluster-linux-pcie: $(HOST_IMG) $(PCSIM)
 	$(PCSIM) +bin=$(HOST_IMG)@0x80000000 +maxcycles=$(DIE_LINUX_CYC) '+input_after=# ' \
 	  '+input=cd /sys/bus/platform/drivers/brians-pcie-rc/*.pcie-rc; cat link; echo 0x200 > window_addr; echo 0xbadc0ffee0ddf00d > window; echo 0x200 > window_addr; cat window; echo "512 0x40000 8 1" > dma; cat dma; echo 0 > window; echo "512 0x40000 8 2" > dma; echo 0x200 > window_addr; cat window; grep pcie-rc /proc/interrupts; echo PCIE-DRIVER-$$((21 * 2))\n' \
 	  '+pass_on=PCIE-DRIVER-42'
+
+# The units' network on the die, bare metal (docs/die.md): the rings of
+# sw/die/linux/driver/bscnet.h between the host and each unit, in the unit's HBM
+# partition, with the unit woken by the die's interrupt and the host by the
+# unit's event. Two units in two mega-lanes.
+die-net:
+	$(MAKE) die-net-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1
+die-net-run: $(DSIM)
+	$(MAKE) -C sw/die/net OUT=$(CURDIR)/build/die-net
+	$(DSIM) +dir=build/die-net '+plain=DIE-NET PASS' +unit_consoles +maxcycles=20000000
+
+# The units' network under Linux at both ends (docs/die.md): the host boots,
+# loads a unit's Linux from its own file system into the unit, starts it and
+# brings up its end of the link; the unit's Linux boots, brings up its end and
+# pings the host; the host pings the unit. One unit, with its Linux memory
+# inside the unit so that it boots in a tenth of the cycles; the rings are in
+# its HBM partition on the die either way. Hours.
+NET_W := build/die-linux
+UNET_W := build/unit-linux-net
+die-net-linux:
+	$(MAKE) die-net-linux-run NUM_UNITS=1 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=68 DIE_UNIT_HBM=local
+$(UNET_W)/fw_payload.bin: sw/unit/linux/* sw/die/linux/driver/bscnet.h
+	HBM_MB=64 sh sw/unit/linux/build.sh 1 $(UNET_W)
+$(NET_W)/fw_payload-host-net.bin: $(UNET_W)/fw_payload.bin sw/die/linux/build.sh sw/die/linux/bsc.c sw/die/linux/driver/*
+	rm -rf $(NET_W)/busybox-host
+	UNIT_FW=$(CURDIR)/$(UNET_W)/fw_payload.bin sh sw/die/linux/build.sh host 1 32 $(NET_W)
+	cp $(NET_W)/fw_payload-host.bin $@
+die-net-linux-run: $(DSIM) $(NET_W)/fw_payload-host-net.bin
+	$(DSIM) +host_bin=$(NET_W)/fw_payload-host-net.bin@0x80000000 +maxcycles=2000000000 '+input_after=# ' \
+	  '+input=bsc info; bsc console > /tmp/u & bsc boot 0 /lib/unit.bin; ifconfig bsc0 10.0.0.1 netmask 255.255.255.0 up; until grep -q UNIT-NET-42 /tmp/u; do sleep 1; done; cat /tmp/u; ifconfig bsc0; ping -c 2 -W 30 10.0.0.2 && echo HOST-NET-$$((40 + 2))\n' \
+	  '+pass_on=HOST-NET-42'
+
+# A distribution on the host cluster (spec 6.1, 7.5; sw/die/linux/build-distro.sh):
+# a kernel with what a distribution expects and Ubuntu 24.04 for riscv64 as its
+# root file system, an image in die HBM that Linux mounts through its pmem
+# driver. Boots to a shell on that root and runs its own programs. The host
+# cluster by itself, with 256 MB, the testbench standing in for HBM.
+DISTRO_W := build/host-distro
+$(DISTRO_W)/fw_payload-distro.bin: sw/die/linux/build-distro.sh sw/die/linux/distro.config sw/die/linux/init-distro.sh sw/die/linux/gen_dts.py sw/die/linux/driver/*
+	sh sw/die/linux/build-distro.sh 1 256 $(DISTRO_W)
+cluster-distro:
+	$(MAKE) cluster-distro-run CLUSTER_HARTS=1 CLUSTER_RAM=256
+cluster-distro-run: $(DISTRO_W)/fw_payload-distro.bin $(CLSIM)
+	$(CLSIM) +bin=$(DISTRO_W)/fw_payload-distro.bin@0x80000000 +hbm_bin=$(DISTRO_W)/rootfs.squashfs@$$(cat $(DISTRO_W)/root.off) \
+	  +maxcycles=4000000000 '+input_after=# ' \
+	  '+input=head -2 /etc/os-release; uname -srm; dpkg --version | head -1; apt --version; ls /usr/bin | wc -l; df -h / | tail -1; free -m | head -2; ip -br link; echo DISTRO-$$((40 + 2))\n' \
+	  '+pass_on=DISTRO-42'
+
+# The same on the die as it is (docs/die.md): two units in two mega-lanes, each
+# unit's Linux with its memory in its HBM partition behind the die port, the
+# die controllers' cluster beside them. The host boots both from its file
+# system, bridges their two links, and unit 0 pings unit 1 through the host.
+# Many hours.
+die-net-linux-full:
+	$(MAKE) die-net-linux-full-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=132
+# the same two units, bridged, with their Linux memory inside them (simulation
+# only, as in die-net-linux): a quarter of the time
+die-net-linux-bridge:
+	$(MAKE) die-net-linux-full-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=132 DIE_UNIT_HBM=local
+die-net-linux-full-run: $(DSIM) $(NET_W)/fw_payload-host-net.bin
+	$(DSIM) +host_bin=$(NET_W)/fw_payload-host-net.bin@0x80000000 +maxcycles=4000000000 +unit_consoles '+input_after=# ' \
+	  '+input=bsc info; bsc console > /tmp/u & brctl addbr br0; brctl setfd br0 0; bsc boot 0 /lib/unit.bin; bsc boot 1 /lib/unit.bin; brctl addif br0 bsc0; brctl addif br0 bsc1; ifconfig bsc0 up; ifconfig bsc1 up; ifconfig br0 10.0.0.1 netmask 255.255.255.0 up; until [ $$(grep -c UNIT-NET-42 /tmp/u) = 2 ]; do sleep 1; done; bsc type 0 "ping -c 2 -W 30 10.0.0.3 && echo PEER-\\$$((40 + 2))"; until grep -q PEER-42 /tmp/u; do sleep 1; done; cat /tmp/u; brctl show; echo DIE-NET-LINUX-$$((40 + 2))\n' \
+	  '+pass_on=DIE-NET-LINUX-42'
 
 # Synthesis to ASAP7 cells, block by block (docs/synthesis.md). Hours, and one
 # Yosys at a time: the larger blocks take 9 GB and more.

@@ -13,7 +13,13 @@ initramfs is loaded there by the testbench, beside the kernel (build-job.sh);
 without it, it is in the kernel image (build.sh).
 
 threads-max and swiotlb as for the unit (sw/unit/linux/gen_dts.py).
+
+With BSC_ROOT=OFFSET,BYTES in the environment the host's root file system is an
+image in die HBM (build-distro.sh): a pmem-region node over that part of the HBM
+window, which Linux's own driver turns into /dev/pmem0, and root= on the
+command line. BSC_INIT names the init to run from it.
 """
+import os
 import sys
 
 name, nh, ram_mb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -51,6 +57,18 @@ pcie = """
             interrupts = <3>;
         };
 """ if name == "host" else ""
+rootfs, rootargs = "", ""
+if os.environ.get("BSC_ROOT"):
+    off, size = (int(x, 0) for x in os.environ["BSC_ROOT"].split(","))
+    base = 0x4000000000 + off
+    rootfs = f"""
+    pmem@{base:x} {{
+        compatible = "pmem-region";
+        reg = <0x{base >> 32:x} 0x{base & 0xffffffff:08x} 0x{size >> 32:x} 0x{size & 0xffffffff:08x}>;
+        volatile;
+    }};
+"""
+    rootargs = " root=/dev/pmem0 ro rootfstype=squashfs rootwait init=" + os.environ.get("BSC_INIT", "/sbin/init")
 nl = "\n"
 print(f"""/dts-v1/;
 
@@ -61,7 +79,7 @@ print(f"""/dts-v1/;
     model = "BriansSupercompute die, {name} cluster, {nh} harts";
 
     chosen {{
-        bootargs = "console=ttyS0 earlycon=sbi sysctl.kernel.threads-max=512 swiotlb=noforce";
+        bootargs = "console=ttyS0 earlycon=sbi swiotlb=noforce{"" if rootargs else " sysctl.kernel.threads-max=512"}{rootargs}";
         stdout-path = "/soc/serial@10000000";{initrd}
     }};
 
@@ -72,7 +90,7 @@ print(f"""/dts-v1/;
 {nl.join(cpus)}
     }};
 
-    memory@80000000 {{
+{rootfs}    memory@80000000 {{
         device_type = "memory";
         reg = <0x0 0x80000000 0x0 0x{ram:08x}>;
     }};

@@ -339,6 +339,14 @@ fit in 8 MB. The unit profile:
 * virtio-console and virtio-net over the host mailbox; each unit PXE-boots its
   kernel from the host, which matches StripperOS's existing `pxe_boot.config`.
 
+As built ([`docs/die.md`](docs/die.md), `make die-net-linux`): the host loads a
+unit's kernel into it from a file in its own file system and starts it
+(`bsc boot`), and the unit's console and network both reach the host. The
+network is not virtio: it is two rings of Ethernet frames in the unit's HBM
+partition with the mailbox as the doorbell, which needed one new wire on the
+die (the host's doorbell interrupts the unit) and no device model. The unit
+sees `eth0`, the host `bsc<unit>`, and a bridge on the host joins the units.
+
 ### 7.3 Primary duties and developer background jobs
 
 Most cores are idle much of the time on purpose, so developers can give them
@@ -397,8 +405,14 @@ and DMA. The host loads the units, sets their clocks and runs the whole
 getfactors job through them; the die controllers run a process per mega-lane,
 each on a CPU of its own. The same kernel also boots to a BusyBox shell in two
 profiles, a small distro base for the host and a StripperOS micro profile for the
-die controllers (`make cluster-linux`, `make cluster-linux-dctrl`). Not done: the units' network (virtio-net), and a full
-distribution - the kernel is the unit's slimmed one.
+die controllers (`make cluster-linux`, `make cluster-linux-dctrl`). The units'
+network is above (7.2). A distribution: `make cluster-distro` boots the host on
+a kernel with what a distribution expects and Ubuntu 24.04 for riscv64 as its
+root file system, an image in die HBM that Linux mounts through its own pmem
+driver, and Ubuntu's own bash, dpkg and apt run on it. Its packages are
+unpacked and not yet configured, and systemd has not been started: both are
+minutes of work on a machine and out of reach of a simulation
+([`docs/die.md`](docs/die.md)).
 
 ## 8. Estimates
 
@@ -527,10 +541,12 @@ Synthesis (8, `make synth`): the worker, the controller's blocks but its
 issue queue, and the die's small blocks are measured; see docs/synthesis.md for
 what is not and why.
 
+The units' network and a distribution on the host (7.2, 7.5): `make die-net`,
+`make die-net-linux`, `make die-net-linux-bridge`, `make cluster-distro`.
+
 Next: the blocks synthesis could not reach, and power, which needs switching
-activity; the units'
-own Linux images loaded by the host, with their network bridged; a full
-distribution on the host.
+activity; on a machine or an emulator fast enough, the distribution's first
+boot (configuring its packages, then systemd).
 
 ## Sources
 

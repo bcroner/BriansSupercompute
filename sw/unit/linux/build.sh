@@ -64,6 +64,10 @@ dtc -q -I dts -O dtb -o "$W/unit$NL.dtb" "$W/unit$NL.dts"
 
 # kernel: BriansRISCV's defconfig, slimmed for 8 MB, with /dev/mem for lanerun
 [ -d "$W/linux" ] || git clone --depth 1 --branch v6.12 https://github.com/torvalds/linux "$W/linux"
+# the unit's network driver (spec 7.2), built into the kernel
+cp "$HERE/bscnet_unit.c" "$ROOT/sw/die/linux/driver/bscnet.h" "$W/linux/drivers/misc/"
+grep -q "bscnet_unit.o" "$W/linux/drivers/misc/Makefile" || \
+    printf 'obj-$(CONFIG_NET)\t+= bscnet_unit.o\n' >> "$W/linux/drivers/misc/Makefile"
 mkdir -p "$W/kbuild"
 cp "$HERE/brians_defconfig" "$W/kbuild/.config"
 C="$W/linux/scripts/config --file $W/kbuild/.config"
@@ -72,7 +76,9 @@ $C --set-str INITRAMFS_SOURCE "$W/initramfs.list" -d INITRAMFS_COMPRESSION_NONE 
    --set-val NR_CPUS 17 -e DEVMEM -d STRICT_DEVMEM \
    -d FLATMEM_MANUAL -e SPARSEMEM_MANUAL -e SPARSEMEM_VMEMMAP \
    -d LEGACY_PTYS -d UNIX98_PTYS -d INPUT -d HID -e BASE_SMALL \
-   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1
+   --set-val SERIAL_8250_NR_UARTS 1 --set-val SERIAL_8250_RUNTIME_UARTS 1 \
+   -e NET -e INET -e PACKET -d IPV6 -d WIRELESS -d WLAN -d ETHERNET -d NETFILTER -d XFRM_USER \
+   -d INET_DIAG -d IP_PNP -d NET_SCHED -d ETHTOOL_NETLINK -e NETDEVICES -d NET_CORE
 make -s -C "$W/linux" O="$W/kbuild" ARCH=riscv CROSS_COMPILE=$X olddefconfig
 make -s -C "$W/linux" O="$W/kbuild" ARCH=riscv CROSS_COMPILE=$X -j"$J" Image
 
