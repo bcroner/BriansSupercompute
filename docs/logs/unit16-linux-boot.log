@@ -100,34 +100,34 @@ Boot HART MEDELEG           : 0x000000000000b109
 [    0.000000] riscv: providing IPIs using SBI IPI extension
 [    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
 [    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns
-[    0.000199] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
-[    0.037183] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
-[    0.045061] pid_max: default: 17408 minimum: 301
-[    0.061531] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.071476] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
-[    0.501238] ASID allocator disabled (0 bits)
-[    0.555483] rcu: Hierarchical SRCU implementation.
-[    0.558706] rcu: 	Max phase no-delay instances is 1000.
-[    0.930797] smp: Bringing up secondary CPUs ...
-[    3.776757] smp: Brought up 1 node, 17 CPUs
-[    4.271687] Memory: 44656K/73728K available (1132K kernel code, 555K rwdata, 249K rodata, 762K init, 226K bss, 25516K reserved, 0K cma-reserved)
-[    4.336379] devtmpfs: initialized
-[    5.188762] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
-[    5.194759] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
-[    6.927128] clocksource: Switched to clocksource riscv_clocksource
-[    7.471933] workingset: timestamp_bits=62 max_order=14 bucket_order=0
-[    9.706657] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 17 handlers for 34 contexts.
-[    9.822746] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
-[    9.996569] printk: legacy console [ttyS0] disabled
-[   10.068310] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
-[   10.079435] printk: legacy console [ttyS0] enabled
-[   10.079435] printk: legacy console [ttyS0] enabled
-[   10.088017] printk: legacy bootconsole [sbi0] disabled
-[   10.088017] printk: legacy bootconsole [sbi0] disabled
-[   11.499405] clk: Disabling unused clocks
-[   13.346324] Freeing unused kernel image (initmem) memory: 756K
-[   13.350909] Kernel memory protection not selected by kernel config.
-[   13.407630] Run /init as init process
+[    0.000201] sched_clock: 64 bits at 10MHz, resolution 100ns, wraps every 4398046511100ns
+[    0.037435] Calibrating delay loop (skipped), value calculated using timer frequency.. 20.00 BogoMIPS (lpj=40000)
+[    0.045363] pid_max: default: 17408 minimum: 301
+[    0.061954] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.071960] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.505138] ASID allocator disabled (0 bits)
+[    0.559546] rcu: Hierarchical SRCU implementation.
+[    0.565052] rcu: 	Max phase no-delay instances is 1000.
+[    0.938436] smp: Bringing up secondary CPUs ...
+[    3.796061] smp: Brought up 1 node, 17 CPUs
+[    4.286704] Memory: 44636K/73728K available (1132K kernel code, 555K rwdata, 249K rodata, 762K init, 226K bss, 25516K reserved, 0K cma-reserved)
+[    4.351146] devtmpfs: initialized
+[    5.200760] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    5.206704] futex hash table entries: 16 (order: -2, 1024 bytes, linear)
+[    6.945218] clocksource: Switched to clocksource riscv_clocksource
+[    7.493748] workingset: timestamp_bits=62 max_order=14 bucket_order=0
+[    9.849572] riscv-plic: interrupt-controller@c000000: mapped 31 interrupts with 17 handlers for 34 contexts.
+[    9.961970] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[   10.139285] printk: legacy console [ttyS0] disabled
+[   10.212933] 10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 12, base_baud = 625000) is a 16550A
+[   10.222513] printk: legacy console [ttyS0] enabled
+[   10.222513] printk: legacy console [ttyS0] enabled
+[   10.231258] printk: legacy bootconsole [sbi0] disabled
+[   10.231258] printk: legacy bootconsole [sbi0] disabled
+[   11.662722] clk: Disabling unused clocks
+[   13.502327] Freeing unused kernel image (initmem) memory: 756K
+[   13.506706] Kernel memory protection not selected by kernel config.
+[   13.562342] Run /init as init process
 
 *** BriansSupercompute unit: SMP Linux on 17 controllers, 8 MB unit RAM + HBM ***
     lanerun NL LANE...   runs a job on lanes and checks it (see /proc/device-tree)
@@ -143,9 +143,9 @@ lanerun 16 13 & lanerun 16 14 & lanerun 16 15 & wait; lanerun 16 15 14 13 12 11
 10 9 8 7 6 5 4 3 2 1 0 && echo UNIT-LINUX-$((40+2))
 17
               total        used        free      shared  buff/cache   available
-Mem:          48968        5716       42244        1008        1008       40780
+Mem:          48968        5664       42296        1008        1008       40832
 Swap:             0           0           0
-lanerun: lane 0: 16 workers ran the job, all results correct (1lanerun: lane 1: 16 workers ran the job, all results correct (1 polls)
+lanerun: lane 0: 16 workers ran the job, all results correct (lanerun: lane 1: 16 workers ran the job, all results correct (11 polls)
  polls)
 lanerun: lane 2: 16 workers ran the job, all results correct (1 polls)
 lanerun: lane 3: 16 workers ran the job, all results correct (1 polls)
@@ -177,4 +177,4 @@ lanerun: lane 3: 16 workers ran the job, all results correct (1 polls)
 lanerun: lane 2: 16 workers ran the job, all results correct (1 polls)
 lanerun: lane 1: 16 workers ran the job, all results correct (1 polls)
 lanerun: lane 0: 16 workers ran the job, all results correct (1 polls)
-UNIT-LINUX-42unit16-fw_payload.bin        PASS  cycles  381562502  controller instructions 3824763498  worker instructions     930816  lane write-back words      512
+UNIT-LINUX-42unit16-fw_payload.bin        PASS  cycles  393193068  controller instructions 3950453232  worker instructions     930816  lane write-back words      512

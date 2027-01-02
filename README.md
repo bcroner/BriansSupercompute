@@ -503,10 +503,10 @@ activity.
    controllers, 16 lanes, 256 workers) SMP Linux boots with its kernel in the
    8 MB unit RAM and the HBM partition as memory, and 16 processes drive all
    16 lanes at once from user space, every result correct and every one of
-   3.8 billion controller instructions checked against the model. Also tested
+   3.95 billion controller instructions checked against the model. Also tested
    at 3 controllers / 2 lanes (Linux) and 2, 4 and 16 lanes (bare metal). The
-   full-size run is with the controllers' instruction caches, and from before
-   their register file and ALU pipes were cut down; with its HBM partition on
+   full-size run is with the controllers as they are now (instruction caches,
+   96-entry register file, two ALU pipes); with its HBM partition on
    the die, a 3-controller unit boots to its shell.
 5. Mesh, HBM ports and host; scale to 4 units in simulation, then 256 by
    parameter. **Done**: [`docs/die.md`](docs/die.md). Write-back, line-interleaved

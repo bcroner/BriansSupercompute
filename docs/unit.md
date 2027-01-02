@@ -110,13 +110,14 @@ MacBook Air M5): SMP Linux on all 17 controllers (`smp:
 Brought up 1 node, 17 CPUs`), 8 MB + 64 MB (48 MB total, 42 MB free after
 boot), with 16 lanes and 256 workers. From the shell, 16 `lanerun` processes
 drive all 16 lanes at once, then one process drives them all again in reverse
-order; all 512 worker results and doorbells are correct. 381.6 million
-cycles; all 3.82 billion controller instructions, OpenSBI and kernel
-included, checked one by one against the reference model. This run has the
-controllers' instruction caches (without them it was 324.7 million cycles and
-3.51 billion instructions) and is from before the controllers' register file
-and ALU pipes were cut down (`BRV_PREGS=96`, `BRV_ALU=2`); it has not been
-rerun since.
+order; all 512 worker results and doorbells are correct. 393.2 million
+cycles; all 3.95 billion controller instructions, OpenSBI and kernel
+included, checked one by one against the reference model. This run is with the
+controllers as they are now: instruction caches, the 96-entry register file and
+two ALU pipes (`BRV_PREGS=96`, `BRV_ALU=2`). Earlier runs, for comparison: 324.7
+million cycles and 3.51 billion instructions before the instruction caches;
+381.6 million and 3.82 billion with them, before the register file and ALU
+pipes were cut down.
 
 The bare-metal unit test also passes at full size (`make unit-test
 UNIT_LANES=16`: 94 thousand cycles, 1.2 million controller instructions).
