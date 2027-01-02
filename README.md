@@ -541,7 +541,7 @@ issue queue, and the die's small blocks are measured; see docs/synthesis.md for
 what is not and why.
 
 The units' network and a distribution on the host (7.2, 7.5): `make die-net`,
-`make die-net-linux`, `make cluster-distro`.
+`make die-net-linux`, `make die-net-linux-bridge`, `make cluster-distro`.
 
 Next: the blocks synthesis could not reach, and power, which needs switching
 activity; on a machine or an emulator fast enough, the distribution's first

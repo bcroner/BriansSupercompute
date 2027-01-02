@@ -22,6 +22,7 @@
 #   make cluster-linux-pcie  the host's shell driving the board link (spec 9)
 #   make die-net        the units' network on the die, bare metal (two units)
 #   make die-net-linux  the same under Linux at both ends: the host boots a unit's Linux and they ping
+#   make die-net-linux-bridge  two units, bridged on the host; unit 0 pings unit 1
 #   make cluster-distro a distribution on the host: Ubuntu 24.04 from an image in HBM
 #   make synth          every block through Yosys to ASAP7 cells (docs/synthesis.md)
 #   make board-test     the board as two packages: this die's root complex against BriansChip's own RTL
@@ -407,7 +408,7 @@ die-net:
 	$(MAKE) die-net-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1
 die-net-run: $(DSIM)
 	$(MAKE) -C sw/die/net OUT=$(CURDIR)/build/die-net
-	$(DSIM) +dir=build/die-net '+plain=DIE-NET PASS' +maxcycles=20000000
+	$(DSIM) +dir=build/die-net '+plain=DIE-NET PASS' +unit_consoles +maxcycles=20000000
 
 # The units' network under Linux at both ends (docs/die.md): the host boots,
 # loads a unit's Linux from its own file system into the unit, starts it and
@@ -453,8 +454,12 @@ cluster-distro-run: $(DISTRO_W)/fw_payload-distro.bin $(CLSIM)
 # Many hours.
 die-net-linux-full:
 	$(MAKE) die-net-linux-full-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=132
+# the same two units, bridged, with their Linux memory inside them (simulation
+# only, as in die-net-linux): a quarter of the time
+die-net-linux-bridge:
+	$(MAKE) die-net-linux-full-run NUM_UNITS=2 ROW_UNITS=1 UNIT_LANES=1 HOST_HARTS=1 DCTRL_HARTS=1 DIE_HBM_MB=132 DIE_UNIT_HBM=local
 die-net-linux-full-run: $(DSIM) $(NET_W)/fw_payload-host-net.bin
-	$(DSIM) +host_bin=$(NET_W)/fw_payload-host-net.bin@0x80000000 +maxcycles=4000000000 '+input_after=# ' \
+	$(DSIM) +host_bin=$(NET_W)/fw_payload-host-net.bin@0x80000000 +maxcycles=4000000000 +unit_consoles '+input_after=# ' \
 	  '+input=bsc info; bsc console > /tmp/u & brctl addbr br0; brctl setfd br0 0; bsc boot 0 /lib/unit.bin; bsc boot 1 /lib/unit.bin; brctl addif br0 bsc0; brctl addif br0 bsc1; ifconfig bsc0 up; ifconfig bsc1 up; ifconfig br0 10.0.0.1 netmask 255.255.255.0 up; until [ $$(grep -c UNIT-NET-42 /tmp/u) = 2 ]; do sleep 1; done; bsc type 0 "ping -c 2 -W 30 10.0.0.3 && echo PEER-\\$$((40 + 2))"; until grep -q PEER-42 /tmp/u; do sleep 1; done; cat /tmp/u; brctl show; echo DIE-NET-LINUX-$$((40 + 2))\n' \
 	  '+pass_on=DIE-NET-LINUX-42'
 

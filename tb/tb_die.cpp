@@ -41,6 +41,12 @@ int main(int argc, char** argv) {
     // passes when the host ends it through tohost with 1 and has printed TEXT;
     // nothing about getfactors is checked.
     std::string plain;
+    // +unit_consoles: also print what each unit's UART sends, straight from the
+    // die's pins, as "[unitN] line". Watching only. Without it a unit's console
+    // is seen only if the host's software relays it, and a long run whose units
+    // are still booting shows nothing at all (the two-unit run with the units'
+    // memory behind the die port was stopped after ten hours for that reason).
+    bool unit_consoles = false;
     auto unescape = [](const std::string& v) {
         std::string r;
         for (size_t i = 0; i < v.size(); i++)
@@ -64,6 +70,7 @@ int main(int argc, char** argv) {
         if (!strncmp(argv[i], "+maxcycles=", 11)) maxcycles = strtoull(argv[i] + 11, nullptr, 0);
         if (!strcmp(argv[i], "+verbose")) verbose = true;
         if (!strncmp(argv[i], "+plain=", 7)) plain = unescape(argv[i] + 7);
+        if (!strcmp(argv[i], "+unit_consoles")) unit_consoles = true;
     }
     elf::Image host, dctrl;
     auto from_bins = [](const std::vector<std::pair<std::string, uint64_t>>& bins, elf::Image& img) {
@@ -147,6 +154,13 @@ int main(int argc, char** argv) {
             dout += c;
             if (c == '\n') { std::printf("dctrl: %s\n", dline.c_str()); dline.clear(); } else dline += c;
         }
+        if (unit_consoles)
+            for (int u = 0; u < NUM_UNITS; u++)
+                if ((t->unit_uart_valid_o >> u) & 1) {
+                    char c = (char)t->unit_uart_data_o[u];
+                    if (c == '\n') { std::printf("[unit%d] %s\n", u, uline[u].c_str()); uline[u].clear(); }
+                    else if (c != '\r') uline[u] += c;
+                }
         if (!first_run && t->unit_running_o) first_run = cyc;
         ran |= (uint64_t)t->unit_running_o;
         if (!all_done && first_run && t->unit_exited_o == ((1ULL << NUM_UNITS) - 1)) {
